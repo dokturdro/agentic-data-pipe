@@ -1,24 +1,20 @@
 from typing import Any
 
-import duckdb
-import pandas as pd
 from langchain_core.tools import tool
-from pydantic import ValidationError
 
 from agenticdatapipe.contracts import Observation, Profile, TransformPlan
+
+
+def _has_alias_only_bike_count(status: dict[str, Any]) -> bool:
+    return status.get("num_bikes_available") is None and status.get("bikes_available") is not None
 
 
 @tool
 def profile_records(records: list[dict[str, Any]], stale_seconds: int) -> dict[str, Any]:
     """Profile station events."""
-    frame = pd.DataFrame(
-        [{"station_id": r.get("station_id"), "ts": r.get("source_updated_at")} for r in records]
-    )
-    if frame.empty:
+    if not records:
         return Profile(rows=0, unique_stations=0, missing_fields={}).model_dump()
-    with duckdb.connect() as connection:
-        connection.register("events", frame)
-        count = connection.execute("SELECT count(DISTINCT station_id) FROM events").fetchone()[0]
+    station_ids = {r.get("station_id") for r in records} - {None}
     timestamps = [
         r["source_updated_at"] for r in records if isinstance(r.get("source_updated_at"), int)
     ]
@@ -28,7 +24,7 @@ def profile_records(records: list[dict[str, Any]], stale_seconds: int) -> dict[s
         status = record.get("status")
         if not isinstance(status, dict):
             continue
-        if status.get("num_bikes_available") is None and status.get("bikes_available") is not None:
+        if _has_alias_only_bike_count(status):
             alias_candidates += 1
         source_time = record.get("source_updated_at")
         event_time = status.get("last_reported")
@@ -45,7 +41,7 @@ def profile_records(records: list[dict[str, Any]], stale_seconds: int) -> dict[s
             too_old += 1
     return Profile(
         rows=len(records),
-        unique_stations=count,
+        unique_stations=len(station_ids),
         missing_fields={
             k: sum(r.get(k) is None for r in records) for k in ("station_id", "status", "metadata")
         },
@@ -89,11 +85,7 @@ def execute_plan(
         try:
             status = original.get("status", {})
             metadata = original.get("metadata", {})
-            used_alias = (
-                parsed.allow_bikes_available_alias
-                and status.get("num_bikes_available") is None
-                and status.get("bikes_available") is not None
-            )
+            used_alias = parsed.allow_bikes_available_alias and _has_alias_only_bike_count(status)
             row = {
                 **original,
                 **{
@@ -131,14 +123,7 @@ def execute_plan(
             accepted.append(observation.model_dump())
             alias_recovered += int(used_alias)
             grace_accepted += int(age > stale_seconds)
-        except (
-            ValidationError,
-            ValueError,
-            TypeError,
-            AttributeError,
-            OverflowError,
-            OSError,
-        ) as exc:
+        except (ValueError, TypeError, AttributeError) as exc:
             quarantine.append({"record": original, "reason": str(exc)})
     return {
         "accepted": accepted,

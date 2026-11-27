@@ -7,34 +7,15 @@ from dotenv import load_dotenv
 
 from agenticdatapipe.config import Settings
 from agenticdatapipe.contracts import Batch
-from agenticdatapipe.graph import build_graph
+from agenticdatapipe.graph import build_graph, run_batch
 from agenticdatapipe.ingestion import (
     EventProducer,
     GBFSClient,
     digest,
     ensure_topic,
-    record_snapshot,
     snapshot_events,
 )
-from agenticdatapipe.kafka import KafkaBatchSource
-from agenticdatapipe.storage import inspect_delta, verify_object_store
-
-
-def run_batch(settings: Settings, fixture: bool = False) -> dict:
-    source = KafkaBatchSource(settings)
-    try:
-        batch = source.read()
-        if not batch.records:
-            return {"status": "empty"}
-        marker = settings.data_dir / "batches" / batch.batch_id / "report.json"
-        if marker.exists():
-            report = json.loads(marker.read_text(encoding="utf-8"))
-        else:
-            report = build_graph(settings, fixture).invoke({"batch": batch.model_dump()})["report"]
-        source.commit(batch)
-        return report
-    finally:
-        source.close()
+from agenticdatapipe.storage import inspect_delta, record_snapshot, verify_object_store
 
 
 def main() -> None:
@@ -85,7 +66,7 @@ def main() -> None:
             try:
                 while True:
                     snapshot = client.snapshot()
-                    record_snapshot(snapshot, settings.data_dir / "snapshots", settings)
+                    record_snapshot(settings, snapshot)
                     print(
                         f"Published {publisher.publish(snapshot_events(snapshot))} events",
                         flush=True,

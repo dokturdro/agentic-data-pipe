@@ -8,6 +8,7 @@ import sys
 import time
 import uuid
 from pathlib import Path
+from typing import Any
 
 import httpx
 from dotenv import load_dotenv
@@ -16,6 +17,7 @@ from agenticdatapipe.config import Settings
 from agenticdatapipe.ingestion import EventProducer, ensure_topic, snapshot_events
 
 DAG_ID = "bike_station_pipeline"
+REPORTS_ROOT = Path("data/batches")
 
 
 def compose_command(*arguments: str, environment: dict[str, str], capture: bool = False) -> str:
@@ -77,11 +79,10 @@ def wait_for_result(
     environment: dict[str, str],
 ) -> Path:
     deadline = time.monotonic() + timeout
-    reports_root = Path("data/batches")
     last_state = "queued"
     while time.monotonic() < deadline:
         last_state = dag_state(run_id, environment)
-        current_reports = set(reports_root.glob("*/report.json"))
+        current_reports = set(REPORTS_ROOT.glob("*/report.json"))
         new_reports = sorted(current_reports - existing_reports, key=lambda path: path.stat().st_mtime)
         if last_state == "failed":
             raise RuntimeError(f"Airflow DAG run {run_id} failed; inspect http://localhost:8080")
@@ -94,7 +95,7 @@ def wait_for_result(
     )
 
 
-def run(snapshot_path: Path, timeout: int, fixture: bool) -> dict:
+def run(snapshot_path: Path, timeout: int, fixture: bool) -> dict[str, Any]:
     load_dotenv()
     if not fixture and not os.getenv("OPENAI_API_KEY"):
         raise RuntimeError("OPENAI_API_KEY is required. Add it to .env or use --fixture.")
@@ -117,8 +118,7 @@ def run(snapshot_path: Path, timeout: int, fixture: bool) -> dict:
     compose_command("up", "--build", "-d", environment=environment)
     wait_for_airflow(timeout)
 
-    reports_root = Path("data/batches")
-    existing_reports = set(reports_root.glob("*/report.json"))
+    existing_reports = set(REPORTS_ROOT.glob("*/report.json"))
     print(f"[2/5] Publishing {snapshot_path} to Kafka topic {topic}...", file=sys.stderr)
     snapshot = json.loads(snapshot_path.read_text(encoding="utf-8-sig"))
     events = snapshot_events(snapshot)

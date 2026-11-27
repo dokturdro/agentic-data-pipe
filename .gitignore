@@ -11,3 +11,4 @@ airflow/logs/
 dbt_packages/
 logs/
 target/
+dbt/.user.yml

@@ -7,7 +7,6 @@ dependencies = [
     "boto3>=1.40,<2",
     "confluent-kafka>=2.8,<3",
     "deltalake>=1.2,<2",
-    "duckdb>=1.2,<2",
     "httpx>=0.28,<1",
     "langchain>=1,<2",
     "langchain-openai>=1,<2",

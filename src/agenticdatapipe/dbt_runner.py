@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -36,8 +37,6 @@ def build_training_dataset(settings: Settings) -> dict[str, Any]:
     environment.update(
         {
             "BIKE_DBT_PATH": _absolute(settings.dbt_path),
-            "BIKE_DBT_TARGET_PATH": _absolute(settings.dbt_target_path),
-            "BIKE_DBT_LOG_PATH": _absolute(settings.dbt_log_path),
             "DBT_TARGET_PATH": _absolute(settings.dbt_target_path),
             "DBT_LOG_PATH": _absolute(settings.dbt_log_path),
             "PYTHONUTF8": "1",
@@ -80,13 +79,10 @@ def build_training_dataset(settings: Settings) -> dict[str, Any]:
 
     results_path = settings.dbt_target_path / "run_results.json"
     results = json.loads(results_path.read_text(encoding="utf-8"))
-    statuses: dict[str, int] = {}
-    for result in results.get("results", []):
-        status = str(result.get("status", "unknown"))
-        statuses[status] = statuses.get(status, 0) + 1
+    statuses = Counter(str(result.get("status", "unknown")) for result in results["results"])
     return {
         "source": settings.training_source,
         "history_path": str(settings.feast_history_path),
         "run_results_path": str(results_path),
-        "statuses": statuses,
+        "statuses": dict(statuses),
     }

@@ -1,11 +1,10 @@
 import hashlib
 import json
 import time
-from pathlib import Path
 from typing import Any
 
 import httpx
-from confluent_kafka import Producer
+from confluent_kafka import KafkaError, KafkaException, Producer
 from confluent_kafka.admin import AdminClient, NewTopic
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
@@ -83,46 +82,32 @@ def snapshot_events(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
     return events
 
 
-def record_snapshot(
-    snapshot: dict[str, Any], directory: Path, settings: Settings | None = None
-) -> Path:
-    directory.mkdir(parents=True, exist_ok=True)
-    target = directory / f"{snapshot['ingested_at']}-{digest(snapshot)[:16]}.json"
-    target.write_text(json.dumps(snapshot, indent=2), encoding="utf-8")
-    if settings is not None:
-        from agenticdatapipe.storage import upload_snapshot
-
-        upload_snapshot(settings, snapshot)
-    return target
-
-
 def ensure_topic(settings: Settings) -> None:
     admin = AdminClient({"bootstrap.servers": settings.kafka_bootstrap_servers})
     futures = admin.create_topics([NewTopic(settings.kafka_topic, 1, 1)], request_timeout=15)
     for future in futures.values():
         try:
             future.result(timeout=20)
-        except Exception as exc:
-            from confluent_kafka import KafkaError, KafkaException
-
-            if (
-                not isinstance(exc, KafkaException)
-                or exc.args[0].code() != KafkaError.TOPIC_ALREADY_EXISTS
-            ):
+        except KafkaException as exc:
+            if exc.args[0].code() != KafkaError.TOPIC_ALREADY_EXISTS:
                 raise
+
+
+def idempotent_producer(settings: Settings) -> Producer:
+    return Producer(
+        {
+            "bootstrap.servers": settings.kafka_bootstrap_servers,
+            "enable.idempotence": True,
+            "acks": "all",
+            "delivery.timeout.ms": 30000,
+        }
+    )
 
 
 class EventProducer:
     def __init__(self, settings: Settings) -> None:
         self.topic = settings.kafka_topic
-        self.producer = Producer(
-            {
-                "bootstrap.servers": settings.kafka_bootstrap_servers,
-                "enable.idempotence": True,
-                "acks": "all",
-                "delivery.timeout.ms": 30000,
-            }
-        )
+        self.producer = idempotent_producer(settings)
 
     def publish(self, events: list[dict[str, Any]]) -> int:
         errors: list[str] = []

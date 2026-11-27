@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import os
+import logging
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -8,18 +8,21 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
-import mlflow
-import mlflow.sklearn
 import pandas as pd
 from fastapi import FastAPI, HTTPException
 from feast import FeatureStore
-from mlflow import MlflowClient
 from pydantic import BaseModel, Field
 
-from agenticdatapipe.audit import AuditPublisher, PredictionAuditPublisher
+from agenticdatapipe.audit import PredictionAuditPublisher
 from agenticdatapipe.config import Settings
 from agenticdatapipe.contracts import PredictionAudit
-from agenticdatapipe.training import FEATURE_COLUMNS
+from agenticdatapipe.training import (
+    FEATURE_COLUMNS,
+    configure_feast_environment,
+    load_aliased_model,
+)
+
+logger = logging.getLogger(__name__)
 
 
 class PredictionRequest(BaseModel):
@@ -77,20 +80,8 @@ class PredictionRuntime:
 
     @classmethod
     def load(cls, settings: Settings) -> PredictionRuntime:
-        settings.feast_registry_path.parent.mkdir(parents=True, exist_ok=True)
-        os.environ["BIKE_FEAST_HISTORY_PATH"] = str(settings.feast_history_path.resolve())
-        os.environ["BIKE_FEAST_REGISTRY_PATH"] = str(settings.feast_registry_path.resolve())
-        os.environ["BIKE_FEAST_REDIS_CONNECTION"] = settings.feast_redis_connection
-
-        mlflow.set_tracking_uri(settings.mlflow_tracking_uri)
-        client = MlflowClient(tracking_uri=settings.mlflow_tracking_uri)
-        version = client.get_model_version_by_alias(
-            settings.mlflow_model_name, settings.mlflow_model_alias
-        )
-        model_uri = (
-            f"models:/{settings.mlflow_model_name}@{settings.mlflow_model_alias}"
-        )
-        model = mlflow.sklearn.load_model(model_uri)
+        configure_feast_environment(settings)
+        model, version = load_aliased_model(settings)
         store = FeatureStore(repo_path=str(settings.feast_repo_path))
         service = store.get_feature_service(settings.feast_feature_service)
         return cls(settings, store, service, model, str(version.version))
@@ -100,19 +91,10 @@ class PredictionRuntime:
             features=self.feature_service,
             entity_rows=[{"station_id": station_id}],
         ).to_dict()
-        missing = [
-            name
-            for name in FEATURE_COLUMNS
-            if name not in values or not values[name] or values[name][0] is None
-        ]
-        if missing:
+        required = [*FEATURE_COLUMNS, "feature_observed_at"]
+        if any(not values.get(name) or values[name][0] is None for name in required):
             raise StationFeaturesNotFound(
                 f"No complete online feature row for station {station_id!r}"
-            )
-        observed_values = values.get("feature_observed_at")
-        if not observed_values or observed_values[0] is None:
-            raise StationFeaturesNotFound(
-                f"No feature observation timestamp for station {station_id!r}"
             )
 
         features = {name: values[name][0] for name in FEATURE_COLUMNS}
@@ -121,7 +103,7 @@ class PredictionRuntime:
         capacity = int(features["capacity"])
         bounded_prediction = max(0, min(capacity, round(raw_prediction)))
         served_at = datetime.now(UTC)
-        feature_observed_at = datetime.fromtimestamp(int(observed_values[0]), UTC)
+        feature_observed_at = datetime.fromtimestamp(int(values["feature_observed_at"][0]), UTC)
         request_id = uuid4().hex
         response = PredictionResponse(
             request_id=request_id,
@@ -153,14 +135,12 @@ class PredictionRuntime:
         return PredictionResult(response=response, audit=audit)
 
 
-RuntimeFactory = Callable[[Settings], PredictionRuntime]
-AuditPublisherFactory = Callable[[Settings], AuditPublisher]
-
-
 def create_app(
     settings: Settings | None = None,
-    runtime_factory: RuntimeFactory = PredictionRuntime.load,
-    audit_publisher_factory: AuditPublisherFactory = PredictionAuditPublisher,
+    runtime_factory: Callable[[Settings], PredictionRuntime] = PredictionRuntime.load,
+    audit_publisher_factory: Callable[
+        [Settings], PredictionAuditPublisher
+    ] = PredictionAuditPublisher,
 ) -> FastAPI:
     app_settings = settings or Settings()
 
@@ -174,10 +154,9 @@ def create_app(
             application.state.startup_error = f"{type(exc).__name__}: {exc}"
         try:
             application.state.audit_publisher = audit_publisher_factory(app_settings)
-            application.state.audit_startup_error = None
-        except Exception as exc:  # noqa: BLE001
+        except Exception:
+            logger.exception("Prediction audit publisher is unavailable")
             application.state.audit_publisher = None
-            application.state.audit_startup_error = f"{type(exc).__name__}: {exc}"
         try:
             yield
         finally:
@@ -191,14 +170,18 @@ def create_app(
         lifespan=lifespan,
     )
 
-    @application.get("/health", response_model=HealthResponse)
-    def health() -> HealthResponse:
+    def ready_runtime() -> PredictionRuntime:
         runtime = application.state.runtime
         if runtime is None:
             raise HTTPException(
                 status_code=503,
                 detail=f"Serving dependencies are unavailable: {application.state.startup_error}",
             )
+        return runtime
+
+    @application.get("/health", response_model=HealthResponse)
+    def health() -> HealthResponse:
+        runtime = ready_runtime()
         publisher = application.state.audit_publisher
         audit_status = (
             "unavailable"
@@ -218,27 +201,24 @@ def create_app(
 
     @application.post("/predict", response_model=PredictionResponse)
     def predict(request: PredictionRequest) -> PredictionResponse:
-        runtime = application.state.runtime
-        if runtime is None:
-            raise HTTPException(
-                status_code=503,
-                detail=f"Serving dependencies are unavailable: {application.state.startup_error}",
-            )
+        runtime = ready_runtime()
         try:
             result = runtime.predict(request.station_id)
-            publisher = application.state.audit_publisher
-            if publisher is not None:
-                try:
-                    publisher.publish(result.audit)
-                except Exception as exc:  # noqa: BLE001
-                    application.state.audit_last_error = f"{type(exc).__name__}: {exc}"
-            return result.response
         except StationFeaturesNotFound as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except Exception as exc:
             raise HTTPException(
                 status_code=503, detail=f"Prediction dependencies are unavailable: {exc}"
             ) from exc
+
+        publisher = application.state.audit_publisher
+        if publisher is not None:
+            # audits are best-effort; failures are counted by the publisher and shown in /health
+            try:
+                publisher.publish(result.audit)
+            except Exception:
+                logger.exception("Failed to publish prediction audit %s", result.audit.event_id)
+        return result.response
 
     return application
 

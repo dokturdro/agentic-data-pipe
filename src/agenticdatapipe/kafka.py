@@ -54,7 +54,7 @@ class KafkaBatchSource:
                 record = json.loads(message.value())
                 if not isinstance(record, dict):
                     raise TypeError("Event must be a JSON object")
-            except (ValueError, TypeError, UnicodeDecodeError) as exc:
+            except (ValueError, TypeError) as exc:
                 record = {
                     "raw": (message.value() or b"").decode(errors="replace"),
                     "decode_error": str(exc),

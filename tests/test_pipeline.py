@@ -214,16 +214,16 @@ def test_mocked_openai_plan(monkeypatch, tmp_path, varied_records):
 
 
 def test_no_commit_after_failure(monkeypatch, tmp_path, records):
-    from agenticdatapipe import cli
+    from agenticdatapipe import graph
 
     source = Mock()
     source.read.return_value = Batch(batch_id="failure", records=records)
-    monkeypatch.setattr(cli, "KafkaBatchSource", Mock(return_value=source))
-    graph = Mock()
-    graph.invoke.side_effect = OSError("disk full")
-    monkeypatch.setattr(cli, "build_graph", Mock(return_value=graph))
+    monkeypatch.setattr(graph, "KafkaBatchSource", Mock(return_value=source))
+    compiled = Mock()
+    compiled.invoke.side_effect = OSError("disk full")
+    monkeypatch.setattr(graph, "build_graph", Mock(return_value=compiled))
     with pytest.raises(OSError):
-        cli.run_batch(Settings(data_dir=tmp_path), True)
+        graph.run_batch(Settings(data_dir=tmp_path), True)
     source.commit.assert_not_called()
     source.close.assert_called_once()
 
@@ -252,7 +252,7 @@ def test_pending_recovery(monkeypatch, tmp_path, records):
 def test_real_kafka(tmp_path, records):
     import uuid
 
-    from agenticdatapipe.cli import run_batch
+    from agenticdatapipe.graph import run_batch
     from agenticdatapipe.ingestion import EventProducer, ensure_topic
 
     settings = Settings(

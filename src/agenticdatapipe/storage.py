@@ -13,6 +13,7 @@ from deltalake.exceptions import TableNotFoundError
 
 from agenticdatapipe.config import Settings
 from agenticdatapipe.contracts import Batch, Observation
+from agenticdatapipe.ingestion import digest
 
 
 def atomic_json(path: Path, value: Any) -> None:
@@ -25,9 +26,10 @@ def atomic_json(path: Path, value: Any) -> None:
     os.replace(temporary, path)
 
 
-def atomic_parquet(path: Path, rows: list[dict[str, Any]], columns: list[str]) -> None:
+def atomic_parquet(path: Path, frame: pd.DataFrame) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(".parquet.tmp")
-    pd.DataFrame(rows, columns=columns).to_parquet(temporary, index=False)
+    frame.to_parquet(temporary, index=False)
     with temporary.open("rb+") as handle:
         os.fsync(handle.fileno())
     os.replace(temporary, path)
@@ -59,13 +61,20 @@ def put_json(settings: Settings, key: str, value: Any) -> str:
     return settings.s3_uri(key)
 
 
+def record_snapshot(settings: Settings, snapshot: dict[str, Any]) -> Path:
+    directory = settings.data_dir / "snapshots"
+    directory.mkdir(parents=True, exist_ok=True)
+    target = directory / f"{snapshot['ingested_at']}-{digest(snapshot)[:16]}.json"
+    target.write_text(json.dumps(snapshot, indent=2), encoding="utf-8")
+    upload_snapshot(settings, snapshot)
+    return target
+
+
 def upload_snapshot(settings: Settings, snapshot: dict[str, Any]) -> str | None:
     if settings.storage_backend != "delta":
         return None
     ingested_at = int(snapshot["ingested_at"])
     date = datetime.fromtimestamp(ingested_at, UTC).date().isoformat()
-    from agenticdatapipe.ingestion import digest
-
     key = (
         f"{settings.raw_prefix.rstrip('/')}/system_id={settings.system_id}/"
         f"event_date={date}/{ingested_at}-{digest(snapshot)[:16]}.json"
@@ -122,12 +131,12 @@ def delta_upsert(
 
 def inspect_delta(settings: Settings) -> dict[str, Any]:
     output: dict[str, Any] = {"backend": settings.storage_backend, "tables": {}}
-    options = settings.delta_storage_options() if settings.storage_backend == "delta" else None
+    options = settings.delta_storage_options()
     for name, location in (
         ("observations", settings.observations_table),
         ("prediction_audits", settings.prediction_audits_table),
     ):
-        uri = settings.s3_uri(location) if settings.storage_backend == "delta" else location
+        uri = delta_uri(settings, location)
         try:
             table = DeltaTable(uri, storage_options=options)
             output["tables"][name] = {
@@ -165,7 +174,8 @@ def persist_batch(settings: Settings, batch: Batch, result: dict[str, Any]) -> d
         return json.loads(marker.read_text(encoding="utf-8"))
 
     atomic_parquet(
-        directory / "observations.parquet", result["accepted"], list(Observation.model_fields)
+        directory / "observations.parquet",
+        pd.DataFrame(result["accepted"], columns=list(Observation.model_fields)),
     )
     atomic_json(directory / "quarantine.json", result["quarantine"])
 

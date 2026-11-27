@@ -67,7 +67,9 @@ class Settings(BaseSettings):
     def s3_uri(self, key: str) -> str:
         return f"s3://{self.s3_bucket}/{key.lstrip('/')}"
 
-    def delta_storage_options(self) -> dict[str, str]:
+    def delta_storage_options(self) -> dict[str, str] | None:
+        if self.storage_backend == "local":
+            return None
         return {
             "AWS_ACCESS_KEY_ID": self.s3_access_key_id,
             "AWS_SECRET_ACCESS_KEY": self.s3_secret_access_key,

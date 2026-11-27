@@ -6,7 +6,6 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import mlflow
-import mlflow.sklearn
 import numpy as np
 import pandas as pd
 from deltalake import DeltaTable
@@ -16,7 +15,7 @@ from mlflow import MlflowClient
 from agenticdatapipe.config import Settings
 from agenticdatapipe.contracts import MonitoringReport
 from agenticdatapipe.storage import delta_uri
-from agenticdatapipe.training import FEATURE_COLUMNS
+from agenticdatapipe.training import FEATURE_COLUMNS, load_aliased_model
 
 
 def population_stability_index(
@@ -214,9 +213,8 @@ def evaluate_monitoring_window(
 
 def _read_delta(settings: Settings, location: str) -> pd.DataFrame:
     uri = delta_uri(settings, location)
-    options = settings.delta_storage_options() if settings.storage_backend == "delta" else None
     try:
-        return DeltaTable(uri, storage_options=options).to_pandas()
+        return DeltaTable(uri, storage_options=settings.delta_storage_options()).to_pandas()
     except TableNotFoundError:
         return pd.DataFrame()
 
@@ -244,18 +242,11 @@ def run_monitoring(settings: Settings, *, now: datetime | None = None) -> dict[s
             columns=["station_id", "last_reported", "num_bikes_available"]
         )
 
-    mlflow.set_tracking_uri(settings.mlflow_tracking_uri)
-    client = MlflowClient(tracking_uri=settings.mlflow_tracking_uri)
-    version = client.get_model_version_by_alias(
-        settings.mlflow_model_name, settings.mlflow_model_alias
-    )
+    model, version = load_aliased_model(settings)
     model_version = str(version.version)
-    training_run = client.get_run(version.run_id)
+    training_run = MlflowClient(tracking_uri=settings.mlflow_tracking_uri).get_run(version.run_id)
     training_test_mae = training_run.data.metrics.get("test_mae")
     reference = pd.read_parquet(settings.feast_history_path)
-    model = mlflow.sklearn.load_model(
-        f"models:/{settings.mlflow_model_name}@{settings.mlflow_model_alias}"
-    )
     reference_predictions = np.asarray(model.predict(reference[FEATURE_COLUMNS]), dtype=float)
     report, joined, station_breakdown = evaluate_monitoring_window(
         audits,

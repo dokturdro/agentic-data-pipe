@@ -27,13 +27,13 @@ def bike_model_training():
     def prepare() -> dict:
         return prepare_training_history()
 
-    @task(task_id="apply_and_materialize_feast")
-    def materialize() -> dict:
-        return materialize_training_features()
-
     @task(task_id="build_and_test_dbt_features")
     def build_features() -> dict:
         return build_training_features()
+
+    @task(task_id="apply_and_materialize_feast")
+    def materialize() -> dict:
+        return materialize_training_features()
 
     @task(task_id="train_register_and_promote")
     def train() -> dict:

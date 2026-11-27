@@ -52,12 +52,8 @@ def test_delta_failure_does_not_create_completion_marker(monkeypatch, tmp_path):
         "mode": "fixture",
     }
     batch = Batch(batch_id="failed-delta", records=[])
-    try:
+    with pytest.raises(OSError, match="MinIO unavailable"):
         persist_batch(settings, batch, result)
-    except OSError:
-        pass
-    else:
-        raise AssertionError("Expected the storage error to propagate")
     assert not (tmp_path / "batches/failed-delta/report.json").exists()
 
 
@@ -105,7 +101,7 @@ def test_airflow_dag_declares_sensor_before_graph():
     reason="Set BIKE_TEST_STACK=1 with Kafka and MinIO running",
 )
 def test_kafka_to_minio_delta_stack(tmp_path):
-    from agenticdatapipe.cli import run_batch
+    from agenticdatapipe.graph import run_batch
     from agenticdatapipe.ingestion import EventProducer, ensure_topic, snapshot_events
 
     suffix = uuid.uuid4().hex

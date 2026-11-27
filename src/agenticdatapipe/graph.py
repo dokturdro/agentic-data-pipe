@@ -1,12 +1,15 @@
 import json
+from collections.abc import Callable
 from itertools import pairwise
 from typing import Any, TypedDict
 
 from langchain_openai import ChatOpenAI
 from langgraph.graph import END, START, StateGraph
+from langgraph.graph.state import CompiledStateGraph
 
 from agenticdatapipe.config import Settings
 from agenticdatapipe.contracts import Batch, QualityReport, TransformPlan
+from agenticdatapipe.kafka import KafkaBatchSource
 from agenticdatapipe.operations import execute_plan, profile_records
 from agenticdatapipe.storage import persist_batch
 
@@ -21,7 +24,11 @@ class PipelineState(TypedDict, total=False):
     report: dict[str, Any]
 
 
-def build_graph(settings: Settings, fixture: bool = False, planner_override: Any = None):
+def build_graph(
+    settings: Settings,
+    fixture: bool = False,
+    planner_override: Callable[[PipelineState], TransformPlan] | None = None,
+) -> CompiledStateGraph:
     def scout(state: PipelineState) -> dict[str, Any]:
         Batch.model_validate(state["batch"])
         return {"attempts": 0}
@@ -146,3 +153,20 @@ def build_graph(settings: Settings, fixture: bool = False, planner_override: Any
     graph.add_edge("persist", END)
     graph.add_edge("failed", END)
     return graph.compile()
+
+
+def run_batch(settings: Settings, fixture: bool = False) -> dict[str, Any]:
+    source = KafkaBatchSource(settings)
+    try:
+        batch = source.read()
+        if not batch.records:
+            return {"status": "empty"}
+        marker = settings.data_dir / "batches" / batch.batch_id / "report.json"
+        if marker.exists():
+            report = json.loads(marker.read_text(encoding="utf-8"))
+        else:
+            report = build_graph(settings, fixture).invoke({"batch": batch.model_dump()})["report"]
+        source.commit(batch)
+        return report
+    finally:
+        source.close()

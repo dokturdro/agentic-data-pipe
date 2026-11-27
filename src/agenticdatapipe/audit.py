@@ -1,23 +1,15 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Protocol
+from typing import Any
 
-from confluent_kafka import Producer
+from pydantic import ValidationError
 
 from agenticdatapipe.config import Settings
 from agenticdatapipe.contracts import Batch, PredictionAudit
-from agenticdatapipe.ingestion import ensure_topic
+from agenticdatapipe.ingestion import ensure_topic, idempotent_producer
 from agenticdatapipe.kafka import KafkaBatchSource
 from agenticdatapipe.storage import atomic_json, delta_upsert, delta_uri
-
-
-class AuditPublisher(Protocol):
-    failed_events: int
-
-    def publish(self, event: PredictionAudit) -> None: ...
-
-    def close(self) -> None: ...
 
 
 class PredictionAuditPublisher:
@@ -25,14 +17,7 @@ class PredictionAuditPublisher:
         self.topic = settings.prediction_audit_topic
         self.failed_events = 0
         ensure_topic(settings.model_copy(update={"kafka_topic": self.topic}))
-        self.producer = Producer(
-            {
-                "bootstrap.servers": settings.kafka_bootstrap_servers,
-                "enable.idempotence": True,
-                "acks": "all",
-                "delivery.timeout.ms": 30000,
-            }
-        )
+        self.producer = idempotent_producer(settings)
 
     def _delivered(self, error: Any, message: Any) -> None:
         if error is not None:
@@ -62,12 +47,11 @@ def persist_prediction_audit_batch(settings: Settings, batch: Batch) -> dict[str
     for record in batch.records:
         try:
             valid.append(PredictionAudit.model_validate(record).model_dump(mode="python"))
-        except Exception as exc:  # noqa: BLE001
+        except ValidationError as exc:
             invalid.append({"record": record, "error": f"{type(exc).__name__}: {exc}"})
 
     uri = delta_uri(settings, settings.prediction_audits_table)
-    options = settings.delta_storage_options() if settings.storage_backend == "delta" else None
-    version = delta_upsert(uri, valid, options)
+    version = delta_upsert(uri, valid, settings.delta_storage_options())
     report = {
         "batch_id": batch.batch_id,
         "accepted": len(valid),

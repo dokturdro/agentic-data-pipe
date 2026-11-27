@@ -14,11 +14,13 @@ import numpy as np
 import pandas as pd
 from feast import FeatureStore
 from mlflow import MlflowClient
+from mlflow.entities.model_registry import ModelVersion
 from mlflow.models import infer_signature
 from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 
 from agenticdatapipe.config import Settings
+from agenticdatapipe.storage import atomic_parquet
 
 FEATURE_COLUMNS = [
     "hour_utc",
@@ -72,10 +74,7 @@ def generate_synthetic_observations(
         ["last_reported", "station_id"], ignore_index=True
     )
     path = settings.synthetic_raw_history_path
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(".tmp.parquet")
-    history.to_parquet(temporary, index=False)
-    temporary.replace(path)
+    atomic_parquet(path, history)
     return {
         "path": str(path),
         "rows": len(history),
@@ -86,11 +85,22 @@ def generate_synthetic_observations(
     }
 
 
-def _configure_feast_environment(settings: Settings) -> None:
+def configure_feast_environment(settings: Settings) -> None:
     settings.feast_registry_path.parent.mkdir(parents=True, exist_ok=True)
     os.environ["BIKE_FEAST_HISTORY_PATH"] = str(settings.feast_history_path.resolve())
     os.environ["BIKE_FEAST_REGISTRY_PATH"] = str(settings.feast_registry_path.resolve())
     os.environ["BIKE_FEAST_REDIS_CONNECTION"] = settings.feast_redis_connection
+
+
+def load_aliased_model(settings: Settings) -> tuple[Any, ModelVersion]:
+    mlflow.set_tracking_uri(settings.mlflow_tracking_uri)
+    client = MlflowClient(tracking_uri=settings.mlflow_tracking_uri)
+    version = client.get_model_version_by_alias(
+        settings.mlflow_model_name, settings.mlflow_model_alias
+    )
+    # load by version, not alias, so the model always matches the version reported with it
+    model = mlflow.sklearn.load_model(f"models:/{version.name}/{version.version}")
+    return model, version
 
 
 def _load_feature_definitions(settings: Settings) -> ModuleType:
@@ -104,7 +114,7 @@ def _load_feature_definitions(settings: Settings) -> ModuleType:
 
 
 def apply_and_materialize_features(settings: Settings) -> dict[str, Any]:
-    _configure_feast_environment(settings)
+    configure_feast_environment(settings)
     definitions = _load_feature_definitions(settings)
     store = FeatureStore(repo_path=str(settings.feast_repo_path))
     store.apply(
@@ -163,7 +173,7 @@ def _registered_version(client: MlflowClient, model_name: str, run_id: str) -> s
 
 
 def train_and_register_model(settings: Settings) -> dict[str, Any]:
-    _configure_feast_environment(settings)
+    configure_feast_environment(settings)
     history = pd.read_parquet(settings.feast_history_path)
     entities = history.dropna(subset=[TARGET_COLUMN])[
         ["station_id", "event_timestamp", TARGET_COLUMN]
@@ -241,7 +251,9 @@ def train_and_register_model(settings: Settings) -> dict[str, Any]:
     client.set_model_version_tag(settings.mlflow_model_name, version, "validation_status", status)
     client.set_registered_model_alias(settings.mlflow_model_name, "candidate", version)
     if promoted:
-        client.set_registered_model_alias(settings.mlflow_model_name, "champion", version)
+        client.set_registered_model_alias(
+            settings.mlflow_model_name, settings.mlflow_model_alias, version
+        )
     result = {
         "run_id": run_id,
         "model_name": settings.mlflow_model_name,

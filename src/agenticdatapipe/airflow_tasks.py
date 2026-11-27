@@ -2,12 +2,11 @@ from typing import Any
 
 from confluent_kafka import Consumer, KafkaException, TopicPartition
 
-from agenticdatapipe.cli import run_batch
 from agenticdatapipe.config import Settings
+from agenticdatapipe.graph import run_batch
 
 
-def _kafka_has_backlog(topic_name: str, group_id: str) -> bool:
-    settings = Settings()
+def _kafka_has_backlog(settings: Settings, topic_name: str, group_id: str) -> bool:
     consumer = Consumer(
         {
             "bootstrap.servers": settings.kafka_bootstrap_servers,
@@ -38,7 +37,7 @@ def _kafka_has_backlog(topic_name: str, group_id: str) -> bool:
 
 def kafka_has_backlog() -> bool:
     settings = Settings()
-    return _kafka_has_backlog(settings.kafka_topic, settings.kafka_group_id)
+    return _kafka_has_backlog(settings, settings.kafka_topic, settings.kafka_group_id)
 
 
 def prediction_audit_has_backlog() -> bool:
@@ -47,12 +46,13 @@ def prediction_audit_has_backlog() -> bool:
     settings = Settings()
     ensure_topic(settings.model_copy(update={"kafka_topic": settings.prediction_audit_topic}))
     return _kafka_has_backlog(
-        settings.prediction_audit_topic, settings.prediction_audit_group_id
+        settings, settings.prediction_audit_topic, settings.prediction_audit_group_id
     )
 
 
 def monitoring_is_ready() -> bool:
     from mlflow import MlflowClient
+    from mlflow.exceptions import MlflowException
 
     settings = Settings()
     if not settings.feast_history_path.exists():
@@ -61,8 +61,11 @@ def monitoring_is_ready() -> bool:
         MlflowClient(tracking_uri=settings.mlflow_tracking_uri).get_model_version_by_alias(
             settings.mlflow_model_name, settings.mlflow_model_alias
         )
-    except Exception:  # noqa: BLE001
-        return False
+    except MlflowException as exc:
+        # a missing model or alias means "not trained yet"; anything else is an outage
+        if exc.error_code in {"RESOURCE_DOES_NOT_EXIST", "INVALID_PARAMETER_VALUE"}:
+            return False
+        raise
     return True
 
 

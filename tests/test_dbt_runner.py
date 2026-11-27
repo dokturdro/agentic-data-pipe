@@ -33,7 +33,7 @@ def test_dbt_runner_returns_artifact_summary(monkeypatch, tmp_path):
 
     def run(command, **kwargs):
         Path(kwargs["env"]["BIKE_FEAST_HISTORY_PATH"]).touch()
-        target = Path(kwargs["env"]["BIKE_DBT_TARGET_PATH"])
+        target = Path(kwargs["env"]["DBT_TARGET_PATH"])
         target.mkdir(parents=True, exist_ok=True)
         (target / "run_results.json").write_text(
             json.dumps({"results": [{"status": "success"}, {"status": "pass"}]}),
