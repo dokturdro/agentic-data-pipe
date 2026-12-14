@@ -190,7 +190,9 @@ def persist_batch(settings: Settings, batch: Batch, result: dict[str, Any]) -> d
         "quality": result["quality"],
         "profile": result["profile"],
         "plan": result["plan"],
+        "plan_score": result["plan_score"],
         "attempts": result["attempts"],
+        "planner_calls": result["planner_calls"],
         "mode": result["mode"],
         "storage": storage,
     }

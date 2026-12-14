@@ -2,11 +2,36 @@ from typing import Any
 
 from langchain_core.tools import tool
 
-from agenticdatapipe.contracts import Observation, Profile, TransformPlan
+from agenticdatapipe.contracts import Observation, PlanScore, Profile, TransformPlan
 
 
 def _has_alias_only_bike_count(status: dict[str, Any]) -> bool:
     return status.get("num_bikes_available") is None and status.get("bikes_available") is not None
+
+
+def reference_plan(profile: dict[str, Any]) -> TransformPlan:
+    return TransformPlan(
+        allow_bikes_available_alias=bool(profile["alias_candidates"]),
+        freshness_grace_seconds=900 if profile["within_freshness_grace"] else 0,
+        rationale="Apply the profiled, allowlisted station policies",
+    )
+
+
+def score_plan(profile: dict[str, Any], plan: dict[str, Any]) -> PlanScore:
+    parsed = TransformPlan.model_validate(plan)
+    reference = reference_plan(profile)
+    return PlanScore(
+        matches_reference=(
+            parsed.allow_bikes_available_alias == reference.allow_bikes_available_alias
+            and parsed.freshness_grace_seconds == reference.freshness_grace_seconds
+        ),
+        ignored_alias_candidates=(
+            0 if parsed.allow_bikes_available_alias else profile["alias_candidates"]
+        ),
+        ignored_grace_candidates=(
+            0 if parsed.freshness_grace_seconds else profile["within_freshness_grace"]
+        ),
+    )
 
 
 @tool

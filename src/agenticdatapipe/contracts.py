@@ -33,6 +33,20 @@ class TransformPlan(BaseModel):
     rationale: str
 
 
+class PlannerCall(BaseModel):
+    model: str
+    latency_seconds: float
+    input_tokens: int
+    output_tokens: int
+
+
+class PlanScore(BaseModel):
+    matches_reference: bool
+    # profiled candidates the plan left unrecovered; an upper bound on rows lost to the plan
+    ignored_alias_candidates: int
+    ignored_grace_candidates: int
+
+
 class Profile(BaseModel):
     rows: int
     unique_stations: int

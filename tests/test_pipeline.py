@@ -6,6 +6,7 @@ from unittest.mock import Mock
 
 import pandas as pd
 import pytest
+from langchain_core.messages import AIMessage
 from pydantic import ValidationError
 
 from agenticdatapipe.config import Settings
@@ -100,6 +101,7 @@ def test_variation_fixture_exercises_both_choices(tmp_path, varied_records):
     assert report["quality"]["quarantined_rows"] == 1
     assert report["quality"]["alias_recovered_rows"] == 1
     assert report["quality"]["grace_accepted_rows"] == 1
+    assert report["plan_score"]["matches_reference"] is True
     rows = pd.read_parquet(tmp_path / "batches/variation/observations.parquet")
     assert rows.loc[rows.station_id == "demo-2", "num_bikes_available"].item() == 7
 
@@ -199,18 +201,62 @@ def test_repair_success(tmp_path, records):
     assert report["attempts"] == 2
 
 
+def structured_response(parsed=None, parsing_error=None):
+    raw = AIMessage(
+        content="",
+        usage_metadata={"input_tokens": 120, "output_tokens": 30, "total_tokens": 150},
+    )
+    return {"raw": raw, "parsed": parsed, "parsing_error": parsing_error}
+
+
 def test_mocked_openai_plan(monkeypatch, tmp_path, varied_records):
     from agenticdatapipe import graph
 
     model = Mock()
-    model.with_structured_output.return_value.invoke.return_value = plan(True, 900)
+    model.with_structured_output.return_value.invoke.return_value = structured_response(
+        plan(True, 900)
+    )
     monkeypatch.setattr(graph, "ChatOpenAI", Mock(return_value=model))
-    report = graph.build_graph(Settings(data_dir=tmp_path)).invoke(
+    settings = Settings(data_dir=tmp_path)
+    report = graph.build_graph(settings).invoke(
         {"batch": Batch(batch_id="openai-plan", records=varied_records).model_dump()}
     )["report"]
     assert report["mode"] == "openai"
     assert report["quality"]["alias_recovered_rows"] == 1
     assert report["quality"]["grace_accepted_rows"] == 1
+    assert report["plan_score"]["matches_reference"] is True
+    [call] = report["planner_calls"]
+    assert call["model"] == settings.openai_model
+    assert (call["input_tokens"], call["output_tokens"]) == (120, 30)
+    assert call["latency_seconds"] >= 0
+
+
+def test_openai_parsing_error_is_raised(monkeypatch, tmp_path, records):
+    from agenticdatapipe import graph
+
+    model = Mock()
+    model.with_structured_output.return_value.invoke.return_value = structured_response(
+        parsing_error=ValueError("invalid plan JSON")
+    )
+    monkeypatch.setattr(graph, "ChatOpenAI", Mock(return_value=model))
+    with pytest.raises(ValueError, match="invalid plan JSON"):
+        graph.build_graph(Settings(data_dir=tmp_path)).invoke(
+            {"batch": Batch(batch_id="parse-failure", records=records).model_dump()}
+        )
+
+
+def test_ignored_candidates_are_scored_and_warned(tmp_path, varied_records):
+    report = build_graph(Settings(data_dir=tmp_path), True, Mock(return_value=plan())).invoke(
+        {"batch": Batch(batch_id="ignored", records=varied_records).model_dump()}
+    )["report"]
+    assert report["plan_score"] == {
+        "matches_reference": False,
+        "ignored_alias_candidates": 1,
+        "ignored_grace_candidates": 1,
+    }
+    assert "Alias disabled despite 1 alias-only observations" in report["quality"]["warnings"]
+    assert "Grace disabled despite 1 grace-eligible observations" in report["quality"]["warnings"]
+    assert report["planner_calls"] == []
 
 
 def test_no_commit_after_failure(monkeypatch, tmp_path, records):

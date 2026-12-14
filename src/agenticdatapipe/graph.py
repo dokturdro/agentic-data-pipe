@@ -1,4 +1,5 @@
 import json
+import time
 from collections.abc import Callable
 from itertools import pairwise
 from typing import Any, TypedDict
@@ -8,9 +9,14 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
 from agenticdatapipe.config import Settings
-from agenticdatapipe.contracts import Batch, QualityReport, TransformPlan
+from agenticdatapipe.contracts import Batch, PlannerCall, QualityReport, TransformPlan
 from agenticdatapipe.kafka import KafkaBatchSource
-from agenticdatapipe.operations import execute_plan, profile_records
+from agenticdatapipe.operations import (
+    execute_plan,
+    profile_records,
+    reference_plan,
+    score_plan,
+)
 from agenticdatapipe.storage import persist_batch
 
 
@@ -20,8 +26,54 @@ class PipelineState(TypedDict, total=False):
     plan: dict[str, Any]
     result: dict[str, Any]
     quality: dict[str, Any]
+    plan_score: dict[str, Any]
     attempts: int
+    planner_calls: list[dict[str, Any]]
     report: dict[str, Any]
+
+
+def _plan_with_openai(
+    settings: Settings, state: PipelineState
+) -> tuple[TransformPlan, PlannerCall]:
+    llm = ChatOpenAI(model=settings.openai_model, temperature=0, max_retries=2, timeout=60)
+    structured = llm.with_structured_output(
+        TransformPlan, method="json_schema", include_raw=True
+    )
+    started = time.perf_counter()
+    response = structured.invoke(
+        [
+            (
+                "system",
+                (
+                    "Choose bounded policies for bike station observations. Enable the "
+                    "bikes_available alias only when alias_candidates is positive; canonical "
+                    "num_bikes_available always takes precedence. Choose 900 seconds of "
+                    "freshness grace only when within_freshness_grace is positive; otherwise "
+                    "choose 0. Use last_reported as event time. Preserve invalid records "
+                    "for quarantine and never invent measurements."
+                ),
+            ),
+            (
+                "human",
+                json.dumps(
+                    {
+                        "profile": state["profile"],
+                        "previous_issues": state.get("quality", {}).get("issues", []),
+                    }
+                ),
+            ),
+        ]
+    )
+    latency_seconds = time.perf_counter() - started
+    if response["parsing_error"] is not None:
+        raise response["parsing_error"]
+    usage = response["raw"].usage_metadata
+    return response["parsed"], PlannerCall(
+        model=settings.openai_model,
+        latency_seconds=latency_seconds,
+        input_tokens=usage["input_tokens"],
+        output_tokens=usage["output_tokens"],
+    )
 
 
 def build_graph(
@@ -31,7 +83,7 @@ def build_graph(
 ) -> CompiledStateGraph:
     def scout(state: PipelineState) -> dict[str, Any]:
         Batch.model_validate(state["batch"])
-        return {"attempts": 0}
+        return {"attempts": 0, "planner_calls": []}
 
     def profiler(state: PipelineState) -> dict[str, Any]:
         return {
@@ -41,45 +93,18 @@ def build_graph(
         }
 
     def planner(state: PipelineState) -> dict[str, Any]:
+        calls = state["planner_calls"]
         if planner_override:
             plan = planner_override(state)
         elif fixture:
-            profile = state["profile"]
-            plan = TransformPlan(
-                allow_bikes_available_alias=bool(profile["alias_candidates"]),
-                freshness_grace_seconds=900 if profile["within_freshness_grace"] else 0,
-                rationale="Apply the profiled, allowlisted station policies",
-            )
+            plan = reference_plan(state["profile"])
         else:
-            llm = ChatOpenAI(model=settings.openai_model, temperature=0, max_retries=2, timeout=60)
-            structured = llm.with_structured_output(TransformPlan, method="json_schema")
-            plan = structured.invoke(
-                [
-                    (
-                        "system",
-                        (
-                            "Choose bounded policies for bike station observations. Enable the "
-                            "bikes_available alias only when alias_candidates is positive; canonical "
-                            "num_bikes_available always takes precedence. Choose 900 seconds of "
-                            "freshness grace only when within_freshness_grace is positive; otherwise "
-                            "choose 0. Use last_reported as event time. Preserve invalid records "
-                            "for quarantine and never invent measurements."
-                        ),
-                    ),
-                    (
-                        "human",
-                        json.dumps(
-                            {
-                                "profile": state["profile"],
-                                "previous_issues": state.get("quality", {}).get("issues", []),
-                            }
-                        ),
-                    ),
-                ]
-            )
+            plan, call = _plan_with_openai(settings, state)
+            calls = [*calls, call.model_dump()]
         return {
             "plan": TransformPlan.model_validate(plan).model_dump(),
             "attempts": state["attempts"] + 1,
+            "planner_calls": calls,
         }
 
     def executor(state: PipelineState) -> dict[str, Any]:
@@ -110,7 +135,17 @@ def build_graph(
             quality.warnings.append("No usable station observations in this batch")
         if quality.grace_accepted_rows:
             quality.warnings.append("Some observations were accepted under freshness grace")
-        return {"quality": quality.model_dump()}
+        score = score_plan(state["profile"], state["plan"])
+        if score.ignored_alias_candidates:
+            quality.warnings.append(
+                f"Alias disabled despite {score.ignored_alias_candidates} alias-only observations"
+            )
+        if score.ignored_grace_candidates:
+            quality.warnings.append(
+                f"Grace disabled despite {score.ignored_grace_candidates} grace-eligible "
+                "observations"
+            )
+        return {"quality": quality.model_dump(), "plan_score": score.model_dump()}
 
     def route(state: PipelineState) -> str:
         if state["quality"]["repairable"]:
@@ -126,7 +161,9 @@ def build_graph(
             "quality": state["quality"],
             "profile": state["profile"],
             "plan": state["plan"],
+            "plan_score": state["plan_score"],
             "attempts": state["attempts"],
+            "planner_calls": state["planner_calls"],
             "mode": "fixture" if fixture else "openai",
         }
         return {
