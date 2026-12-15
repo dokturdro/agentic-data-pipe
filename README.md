@@ -6,7 +6,9 @@ monitors a model that predicts available bikes 15 minutes ahead.
 
 The agent (OpenAI) only picks two bounded policies per batch: whether to accept a known
 bike-count alias, and whether to allow a 15-minute freshness grace. Deterministic code applies
-them; the model never runs generated code or changes the station validation rules.
+them; the model never runs generated code or changes the station validation rules. Each batch
+report scores the plan against the deterministic reference policy and records model latency and
+token usage.
 
 ```mermaid
 flowchart LR
