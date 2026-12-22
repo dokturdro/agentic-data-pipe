@@ -114,7 +114,7 @@ def run(snapshot_path: Path, timeout: int, fixture: bool) -> dict[str, Any]:
         }
     )
 
-    print("[1/5] Starting Kafka, MinIO, PostgreSQL, and Airflow...", file=sys.stderr)
+    print("[1/5] Starting Kafka, SeaweedFS, PostgreSQL, and Airflow...", file=sys.stderr)
     compose_command("up", "--build", "-d", environment=environment)
     wait_for_airflow(timeout)
 
@@ -160,8 +160,8 @@ def main() -> None:
     parser.add_argument(
         "--snapshot",
         type=Path,
-        default=Path("fixtures/stations.json"),
-        help="GBFS snapshot to publish (default: fixtures/stations.json)",
+        default=Path("fixtures/stations_variation.json"),
+        help="GBFS snapshot to publish (default: fixtures/stations_variation.json)",
     )
     parser.add_argument(
         "--timeout",

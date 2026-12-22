@@ -102,7 +102,14 @@ def delta_upsert(
     table_uri: str,
     rows: list[dict[str, Any]],
     storage_options: dict[str, str] | None = None,
+    *,
+    prune_by: str | None = None,
 ) -> int | None:
+    """Merge rows on event_id.
+
+    prune_by names an integer column that is fixed per event_id, so files outside the
+    range of the incoming rows cannot match and are skipped.
+    """
     if not rows:
         try:
             return DeltaTable(table_uri, storage_options=storage_options).version()
@@ -110,6 +117,10 @@ def delta_upsert(
             return None
 
     source = pa.Table.from_pylist(rows)
+    predicate = "target.event_id = source.event_id"
+    if prune_by:
+        values = [row[prune_by] for row in rows]
+        predicate += f" AND target.{prune_by} BETWEEN {min(values)} AND {max(values)}"
     try:
         table = DeltaTable(table_uri, storage_options=storage_options)
     except TableNotFoundError:
@@ -118,7 +129,7 @@ def delta_upsert(
         (
             table.merge(
                 source=source,
-                predicate="target.event_id = source.event_id",
+                predicate=predicate,
                 source_alias="source",
                 target_alias="target",
             )
@@ -157,7 +168,9 @@ def _persist_delta(settings: Settings, batch: Batch, result: dict[str, Any]) -> 
     options = settings.delta_storage_options()
     observations_uri = settings.s3_uri(settings.observations_table)
     observation_rows = _enrich_rows(result["accepted"], batch.batch_id, "last_reported")
-    observation_version = delta_upsert(observations_uri, observation_rows, options)
+    observation_version = delta_upsert(
+        observations_uri, observation_rows, options, prune_by="last_reported"
+    )
     quarantine_key = f"{settings.audit_prefix.rstrip('/')}/{batch.batch_id}/quarantine.json"
     return {
         "backend": "delta",

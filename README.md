@@ -1,11 +1,12 @@
 # Citi Bike agentic data and MLOps pipeline
 
 A local MLOps pipeline that streams Citi Bike GBFS 2.3 station data through Kafka, validates it
-with an Airflow-scheduled LangGraph agent into Delta Lake on MinIO, and trains, serves, and
+with an Airflow-scheduled LangGraph agent into Delta Lake on SeaweedFS, and trains, serves, and
 monitors a model that predicts available bikes 15 minutes ahead.
 
 The agent (OpenAI) only picks two bounded policies per batch: whether to accept a known
-bike-count alias, and whether to allow a 15-minute freshness grace. Deterministic code applies
+bike-count alias, and whether to allow a 15-minute freshness grace. It is called only when the
+batch contains observations that either policy could recover. Deterministic code applies
 them; the model never runs generated code or changes the station validation rules. Each batch
 report scores the plan against the deterministic reference policy and records model latency and
 token usage.
@@ -18,7 +19,7 @@ flowchart LR
     Sensor --> Graph[LangGraph task]
     OpenAI --> Graph
     Graph -->|repair infeasible choice up to twice| Graph
-    Graph --> Delta[(Delta Lake on MinIO)]
+    Graph --> Delta[(Delta Lake on SeaweedFS)]
     Graph --> Audit[Reports and quarantine]
     History[Raw synthetic or collected history] --> dbt[dbt feature models and tests]
     Delta --> dbt
@@ -26,7 +27,7 @@ flowchart LR
     Feast --> Training[Airflow training DAG]
     Training --> Registry[MLflow registry]
     Feast --> Redis[(Redis online features)]
-    Registry --> Artifacts[(MinIO artifacts)]
+    Registry --> Artifacts[(SeaweedFS artifacts)]
     Client[Client application] --> API[FastAPI serving]
     API --> Redis
     API --> Registry

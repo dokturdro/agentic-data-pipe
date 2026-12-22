@@ -68,13 +68,11 @@ def test_invalid_records(records, change):
         record["status"]["last_reported"] += 10000
     else:
         record["metadata"] = {}
-    result = execute_plan.invoke(
-        {
-            "records": [record],
-            "plan": plan().model_dump(),
-            "stale_seconds": 900,
-            "profile": profile_records.invoke({"records": [record], "stale_seconds": 900}),
-        }
+    result = execute_plan(
+        records=[record],
+        plan=plan().model_dump(),
+        stale_seconds=900,
+        profile=profile_records([record], 900),
     )
     assert not result["accepted"]
     assert result["quarantine"][0]["record"] == record
@@ -107,16 +105,14 @@ def test_variation_fixture_exercises_both_choices(tmp_path, varied_records):
 
 
 def test_choices_change_results(varied_records):
-    profile = profile_records.invoke({"records": varied_records, "stale_seconds": 900})
+    profile = profile_records(varied_records, 900)
 
     def run(alias, grace):
-        return execute_plan.invoke(
-            {
-                "records": varied_records,
-                "plan": plan(alias, grace).model_dump(),
-                "stale_seconds": 900,
-                "profile": profile,
-            }
+        return execute_plan(
+            records=varied_records,
+            plan=plan(alias, grace).model_dump(),
+            stale_seconds=900,
+            profile=profile,
         )
 
     assert len(run(False, 0)["accepted"]) == 1
@@ -131,28 +127,24 @@ def test_grace_never_accepts_older_or_future_rows(records):
     future = copy.deepcopy(records[0])
     future["status"]["last_reported"] += 71
     batch = [too_old, future, records[0]]
-    profile = profile_records.invoke({"records": batch, "stale_seconds": 900})
-    result = execute_plan.invoke(
-        {
-            "records": batch,
-            "plan": plan(grace=900).model_dump(),
-            "stale_seconds": 900,
-            "profile": profile,
-        }
+    profile = profile_records(batch, 900)
+    result = execute_plan(
+        records=batch,
+        plan=plan(grace=900).model_dump(),
+        stale_seconds=900,
+        profile=profile,
     )
     assert result["issues"]  # No grace candidates: the planner must repair this choice.
 
     batch = [too_old, future, records[0], copy.deepcopy(records[0])]
     batch[-1]["status"]["last_reported"] -= 1200
     batch[-1]["event_id"] = "grace-record"
-    profile = profile_records.invoke({"records": batch, "stale_seconds": 900})
-    result = execute_plan.invoke(
-        {
-            "records": batch,
-            "plan": plan(grace=900).model_dump(),
-            "stale_seconds": 900,
-            "profile": profile,
-        }
+    profile = profile_records(batch, 900)
+    result = execute_plan(
+        records=batch,
+        plan=plan(grace=900).model_dump(),
+        stale_seconds=900,
+        profile=profile,
     )
     assert len(result["accepted"]) == 2
     assert len(result["quarantine"]) == 2
@@ -165,14 +157,12 @@ def test_alias_never_overrides_canonical(records):
     alias_only["event_id"] = "alias-only"
     del alias_only["status"]["num_bikes_available"]
     alias_only["status"]["bikes_available"] = 7
-    profile = profile_records.invoke({"records": [record, alias_only], "stale_seconds": 900})
-    result = execute_plan.invoke(
-        {
-            "records": [record, alias_only],
-            "plan": plan(alias=True).model_dump(),
-            "stale_seconds": 900,
-            "profile": profile,
-        }
+    profile = profile_records([record, alias_only], 900)
+    result = execute_plan(
+        records=[record, alias_only],
+        plan=plan(alias=True).model_dump(),
+        stale_seconds=900,
+        profile=profile,
     )
     assert result["accepted"][0]["num_bikes_available"] == 12
     assert result["accepted"][1]["num_bikes_available"] == 7
@@ -231,7 +221,7 @@ def test_mocked_openai_plan(monkeypatch, tmp_path, varied_records):
     assert call["latency_seconds"] >= 0
 
 
-def test_openai_parsing_error_is_raised(monkeypatch, tmp_path, records):
+def test_openai_parsing_error_is_raised(monkeypatch, tmp_path, varied_records):
     from agenticdatapipe import graph
 
     model = Mock()
@@ -241,8 +231,22 @@ def test_openai_parsing_error_is_raised(monkeypatch, tmp_path, records):
     monkeypatch.setattr(graph, "ChatOpenAI", Mock(return_value=model))
     with pytest.raises(ValueError, match="invalid plan JSON"):
         graph.build_graph(Settings(data_dir=tmp_path)).invoke(
-            {"batch": Batch(batch_id="parse-failure", records=records).model_dump()}
+            {"batch": Batch(batch_id="parse-failure", records=varied_records).model_dump()}
         )
+
+
+def test_openai_is_not_called_without_candidates(monkeypatch, tmp_path, records):
+    from agenticdatapipe import graph
+
+    chat_model = Mock()
+    monkeypatch.setattr(graph, "ChatOpenAI", chat_model)
+    report = graph.build_graph(Settings(data_dir=tmp_path)).invoke(
+        {"batch": Batch(batch_id="no-candidates", records=records).model_dump()}
+    )["report"]
+    chat_model.assert_not_called()
+    assert report["mode"] == "openai"
+    assert report["planner_calls"] == []
+    assert report["plan_score"]["matches_reference"] is True
 
 
 def test_ignored_candidates_are_scored_and_warned(tmp_path, varied_records):
@@ -312,7 +316,7 @@ def test_real_kafka(tmp_path, records):
     assert run_batch(settings, True)["quality"]["accepted_rows"] == 1
 
 
-def test_openai_failure_is_not_silently_replaced(monkeypatch, tmp_path, records):
+def test_openai_failure_is_not_silently_replaced(monkeypatch, tmp_path, varied_records):
     from agenticdatapipe import graph
 
     model = Mock()
@@ -320,6 +324,6 @@ def test_openai_failure_is_not_silently_replaced(monkeypatch, tmp_path, records)
     monkeypatch.setattr(graph, "ChatOpenAI", Mock(return_value=model))
     with pytest.raises(RuntimeError, match="API unavailable"):
         graph.build_graph(Settings(data_dir=tmp_path)).invoke(
-            {"batch": Batch(batch_id="api-failure", records=records).model_dump()}
+            {"batch": Batch(batch_id="api-failure", records=varied_records).model_dump()}
         )
     assert not (tmp_path / "batches/api-failure/report.json").exists()

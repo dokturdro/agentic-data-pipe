@@ -13,9 +13,9 @@ agenticdatapipe:
         - httpfs
       secrets:
         - type: s3
-          key_id: "{{ env_var('BIKE_S3_ACCESS_KEY_ID', 'minioadmin') }}"
-          secret: "{{ env_var('BIKE_S3_SECRET_ACCESS_KEY', 'minioadmin') }}"
+          key_id: "{{ env_var('BIKE_S3_ACCESS_KEY_ID', 'seaweedadmin') }}"
+          secret: "{{ env_var('BIKE_S3_SECRET_ACCESS_KEY', 'seaweedadmin') }}"
           region: "{{ env_var('BIKE_S3_REGION', 'us-east-1') }}"
-          endpoint: "{{ env_var('BIKE_DUCKDB_S3_ENDPOINT', 'localhost:9000') }}"
+          endpoint: "{{ env_var('BIKE_DUCKDB_S3_ENDPOINT', 'localhost:8333') }}"
           url_style: path
           use_ssl: false

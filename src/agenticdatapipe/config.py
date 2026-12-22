@@ -16,21 +16,21 @@ class Settings(BaseSettings):
     prediction_audit_topic: str = "bike.prediction_audit.v1"
     prediction_audit_group_id: str = "bike-prediction-audit-v1"
     data_dir: Path = Path("data")
-    batch_size: int = Field(default=1000, ge=1)
+    batch_size: int = Field(default=5000, ge=1)
     batch_timeout_seconds: float = Field(default=30, gt=0)
     poll_seconds: float = Field(default=60, ge=60)
     metadata_refresh_seconds: float = Field(default=3600, ge=60)
     stale_seconds: int = Field(default=900, ge=1)
     repair_limit: int = Field(default=2, ge=0, le=2)
     http_timeout_seconds: float = Field(default=20, gt=0)
-    openai_model: str = "gpt-4.1-mini"
+    openai_model: str = "gpt-6-luna"
     fixture_mode: bool = False
     storage_backend: Literal["local", "delta"] = "local"
-    s3_endpoint: str = "http://localhost:9000"
+    s3_endpoint: str = "http://localhost:8333"
     s3_bucket: str = "bike-lake"
     s3_region: str = "us-east-1"
-    s3_access_key_id: str = "minioadmin"
-    s3_secret_access_key: str = "minioadmin"
+    s3_access_key_id: str = "seaweedadmin"
+    s3_secret_access_key: str = "seaweedadmin"
     s3_allow_http: bool = True
     observations_table: str = "delta/station_observations"
     prediction_audits_table: str = "delta/prediction_audits"

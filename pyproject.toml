@@ -8,16 +8,16 @@ dependencies = [
     "confluent-kafka>=2.8,<3",
     "deltalake>=1.2,<2",
     "httpx>=0.28,<1",
-    "langchain>=1,<2",
     "langchain-openai>=1,<2",
     "langgraph>=1,<2",
     "feast[redis]>=0.60,<1",
     "fastapi>=0.115,<1",
     "mlflow>=3,<4",
+    "numpy>=2,<3",
     "pandas>=2.2,<3",
-    "pandas-stubs~=2.3.3",
     "pyarrow>=19,<24",
     "pydantic-settings>=2.8,<3",
+    "python-dotenv>=1,<2",
     "scikit-learn>=1.6,<2",
     "tenacity>=8.2,<9",
     "uvicorn[standard]>=0.34,<1",
@@ -27,7 +27,7 @@ dependencies = [
 dbt = ["dbt-duckdb>=1.10,<2"]
 
 [dependency-groups]
-dev = ["pytest>=8,<10", "ruff>=0.11,<1"]
+dev = ["pandas-stubs~=2.3.3", "pytest>=8,<10", "ruff>=0.11,<1"]
 
 [project.scripts]
 bikepipe = "agenticdatapipe.cli:main"
@@ -40,7 +40,7 @@ build-backend = "hatchling.build"
 testpaths = ["tests"]
 markers = [
     "integration: requires a running Kafka broker",
-    "minio: requires a running MinIO service",
+    "seaweedfs: requires a running SeaweedFS service",
     "mlops: requires the local Feast, Redis, and MLflow stack",
 ]
 

@@ -1,7 +1,5 @@
 from typing import Any
 
-from langchain_core.tools import tool
-
 from agenticdatapipe.contracts import Observation, PlanScore, Profile, TransformPlan
 
 
@@ -34,7 +32,6 @@ def score_plan(profile: dict[str, Any], plan: dict[str, Any]) -> PlanScore:
     )
 
 
-@tool
 def profile_records(records: list[dict[str, Any]], stale_seconds: int) -> dict[str, Any]:
     """Profile station events."""
     if not records:
@@ -80,7 +77,6 @@ def profile_records(records: list[dict[str, Any]], stale_seconds: int) -> dict[s
     ).model_dump()
 
 
-@tool
 def execute_plan(
     records: list[dict[str, Any]],
     plan: dict[str, Any],

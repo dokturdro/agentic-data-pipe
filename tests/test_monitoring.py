@@ -11,8 +11,10 @@ from agenticdatapipe.contracts import Batch, PredictionAudit
 from agenticdatapipe.monitoring import (
     evaluate_monitoring_window,
     join_predictions_to_actuals,
+    load_monitoring_inputs,
     population_stability_index,
 )
+from agenticdatapipe.storage import delta_upsert
 from agenticdatapipe.training import FEATURE_COLUMNS
 
 
@@ -89,6 +91,55 @@ def test_label_join_uses_nearest_observation_within_tolerance():
     ).iloc[0]["actual_available_bikes"] != 7
 
 
+def test_monitoring_inputs_keep_labels_of_stale_predictions(tmp_path):
+    settings = Settings(
+        prediction_audits_table=str(tmp_path / "audits"),
+        observations_table=str(tmp_path / "observations"),
+    )
+    window_end = datetime(2026, 1, 3, tzinfo=UTC)
+    window_start = window_end - timedelta(hours=24)
+    # served inside the window from features observed ten hours before it
+    observed_at = window_start - timedelta(hours=10)
+    stale = audit_event("stale", "station-1", observed_at, available_bikes=5, prediction=7)
+    stale = stale.model_copy(update={"served_at": window_start + timedelta(hours=1)})
+    expired = audit_event(
+        "expired", "station-1", window_start - timedelta(days=2), available_bikes=5, prediction=7
+    )
+    delta_upsert(
+        settings.prediction_audits_table, [event.model_dump() for event in (stale, expired)]
+    )
+    label_at = int(stale.target_at.timestamp())
+    delta_upsert(
+        settings.observations_table,
+        [
+            {
+                "event_id": str(offset),
+                "station_id": "station-1",
+                "last_reported": label_at + offset,
+                "num_bikes_available": 7,
+            }
+            for offset in (-3600, -120, 0, 120, 3600)
+        ],
+    )
+
+    audits, observations = load_monitoring_inputs(settings, window_start, window_end)
+    assert list(audits["event_id"]) == ["stale"]
+    assert sorted(observations["last_reported"] - label_at) == [-120, 0, 120]
+
+
+def test_monitoring_inputs_are_empty_before_any_prediction(tmp_path):
+    settings = Settings(
+        prediction_audits_table=str(tmp_path / "audits"),
+        observations_table=str(tmp_path / "observations"),
+    )
+    window_end = datetime(2026, 1, 3, tzinfo=UTC)
+    audits, observations = load_monitoring_inputs(
+        settings, window_end - timedelta(hours=24), window_end
+    )
+    assert audits.empty and observations.empty
+    assert set(FEATURE_COLUMNS) <= set(audits.columns)
+
+
 def test_psi_distinguishes_stable_shifted_and_constant_inputs():
     reference = np.arange(100)
     assert population_stability_index(reference, reference.copy()) == 0
@@ -143,6 +194,56 @@ def test_monitoring_window_passes_when_model_beats_baseline():
     assert report.metrics["persistence_baseline_mae"] == 2
     assert len(joined) == 2
     assert set(stations) == {"station-1", "station-2"}
+
+
+def test_drift_compares_with_the_same_weekday_and_hour():
+    window_start = datetime(2026, 1, 28, tzinfo=UTC)
+
+    def day_of_audits(available_bikes):
+        return pd.DataFrame(
+            [
+                audit_event(
+                    str(index),
+                    "station-1",
+                    window_start + timedelta(minutes=10 * index),
+                    available_bikes=available_bikes(index),
+                    prediction=index % 11,
+                ).model_dump()
+                for index in range(132)
+            ]
+        )
+
+    current = day_of_audits(lambda index: index % 11)
+    # the other weekdays look different, which must not count as drift
+    week = pd.concat(
+        [
+            current[FEATURE_COLUMNS].assign(
+                day_of_week=day,
+                available_bikes=current["available_bikes"] if day == window_start.weekday() else 0,
+            )
+            for day in range(7)
+        ]
+    )
+
+    def evaluate(audits, reference=week):
+        report, _, _ = evaluate_monitoring_window(
+            audits,
+            pd.DataFrame(columns=["station_id", "last_reported", "num_bikes_available"]),
+            reference,
+            np.resize(current["raw_prediction"].to_numpy(), len(reference)),
+            Settings(),
+            model_version="7",
+            window_start=window_start,
+            window_end=window_start + timedelta(hours=24),
+        )
+        return report
+
+    assert evaluate(current).failures == []
+    shifted = evaluate(day_of_audits(lambda index: 10))
+    assert "psi_available_bikes exceeded the failure threshold" in shifted.failures
+
+    uncovered = evaluate(current, week[week["day_of_week"] != window_start.weekday()])
+    assert any("drift not evaluated" in warning for warning in uncovered.warnings)
 
 
 def test_monitoring_dags_are_scheduled_and_bounded():

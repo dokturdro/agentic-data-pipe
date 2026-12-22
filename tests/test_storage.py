@@ -25,6 +25,16 @@ def test_delta_upsert_is_idempotent_and_updates(tmp_path):
     assert data.iloc[0]["value"] == 2
 
 
+def test_pruned_delta_upsert_is_idempotent(tmp_path):
+    table_uri = str(tmp_path / "events")
+    older = {"event_id": "older", "last_reported": 100, "value": 1}
+    newer = {"event_id": "newer", "last_reported": 200, "value": 1}
+    for rows in ([older], [newer], [older, newer], [{**older, "value": 2}]):
+        delta_upsert(table_uri, rows, prune_by="last_reported")
+    data = DeltaTable(table_uri).to_pandas().set_index("event_id")
+    assert data["value"].to_dict() == {"older": 2, "newer": 1}
+
+
 def test_inspect_local_delta(tmp_path):
     observations = tmp_path / "observations"
     delta_upsert(str(observations), [{"event_id": "one", "value": 1}])
@@ -40,7 +50,7 @@ def test_inspect_local_delta(tmp_path):
 def test_delta_failure_does_not_create_completion_marker(monkeypatch, tmp_path):
     from agenticdatapipe import storage
 
-    monkeypatch.setattr(storage, "_persist_delta", Mock(side_effect=OSError("MinIO unavailable")))
+    monkeypatch.setattr(storage, "_persist_delta", Mock(side_effect=OSError("SeaweedFS unavailable")))
     settings = Settings(storage_backend="delta", data_dir=tmp_path)
     result = {
         "accepted": [],
@@ -52,7 +62,7 @@ def test_delta_failure_does_not_create_completion_marker(monkeypatch, tmp_path):
         "mode": "fixture",
     }
     batch = Batch(batch_id="failed-delta", records=[])
-    with pytest.raises(OSError, match="MinIO unavailable"):
+    with pytest.raises(OSError, match="SeaweedFS unavailable"):
         persist_batch(settings, batch, result)
     assert not (tmp_path / "batches/failed-delta/report.json").exists()
 
@@ -95,12 +105,12 @@ def test_airflow_dag_declares_sensor_before_graph():
 
 
 @pytest.mark.integration
-@pytest.mark.minio
+@pytest.mark.seaweedfs
 @pytest.mark.skipif(
     os.getenv("BIKE_TEST_STACK") != "1",
-    reason="Set BIKE_TEST_STACK=1 with Kafka and MinIO running",
+    reason="Set BIKE_TEST_STACK=1 with Kafka and SeaweedFS running",
 )
-def test_kafka_to_minio_delta_stack(tmp_path):
+def test_kafka_to_seaweedfs_delta_stack(tmp_path):
     from agenticdatapipe.graph import run_batch
     from agenticdatapipe.ingestion import EventProducer, ensure_topic, snapshot_events
 

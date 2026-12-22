@@ -13,9 +13,13 @@ from deltalake.exceptions import TableNotFoundError
 from mlflow import MlflowClient
 
 from agenticdatapipe.config import Settings
-from agenticdatapipe.contracts import MonitoringReport
+from agenticdatapipe.contracts import MonitoringReport, PredictionAudit
 from agenticdatapipe.storage import delta_uri
 from agenticdatapipe.training import FEATURE_COLUMNS, load_aliased_model
+
+CALENDAR_COLUMNS = ["day_of_week", "hour_utc"]
+DRIFT_COLUMNS = [name for name in FEATURE_COLUMNS if name not in CALENDAR_COLUMNS]
+OBSERVATION_COLUMNS = ["station_id", "last_reported", "num_bikes_available"]
 
 
 def population_stability_index(
@@ -84,6 +88,16 @@ def join_predictions_to_actuals(
     return pd.concat(joined_parts, ignore_index=True)
 
 
+def matches_calendar(reference: pd.DataFrame, current: pd.DataFrame) -> np.ndarray:
+    """Mark reference rows from a weekday and hour that also occur in current.
+
+    A monitoring window covers only part of the week, so comparing it with the whole
+    history reports ordinary weekend and time-of-day patterns as drift.
+    """
+    current_slots = pd.MultiIndex.from_frame(current[CALENDAR_COLUMNS])
+    return pd.MultiIndex.from_frame(reference[CALENDAR_COLUMNS]).isin(current_slots)
+
+
 def evaluate_monitoring_window(
     audits: pd.DataFrame,
     observations: pd.DataFrame,
@@ -139,7 +153,9 @@ def evaluate_monitoring_window(
         "invalid_feature_rate": float(invalid.mean()) if sample_count else 0.0,
         "stale_feature_rate": float(stale.mean()) if sample_count else 0.0,
     }
-    for column in FEATURE_COLUMNS:
+    comparable = matches_calendar(reference, joined)
+    reference, reference_predictions = reference[comparable], reference_predictions[comparable]
+    for column in DRIFT_COLUMNS:
         metrics[f"psi_{column}"] = population_stability_index(
             reference[column], joined[column] if sample_count else np.array([])
         )
@@ -184,6 +200,8 @@ def evaluate_monitoring_window(
             warnings.append("Delayed-label coverage is below the configured minimum")
         if metrics["stale_feature_rate"] > 0:
             warnings.append("Some predictions used stale online features")
+        if reference.empty:
+            warnings.append("Training data has no matching weekday and hour; drift not evaluated")
         for name, value in metrics.items():
             if not name.startswith("psi_"):
                 continue
@@ -211,36 +229,51 @@ def evaluate_monitoring_window(
     return report, joined, station_breakdown
 
 
-def _read_delta(settings: Settings, location: str) -> pd.DataFrame:
+def _read_delta(
+    settings: Settings,
+    location: str,
+    columns: list[str],
+    filters: list[tuple[str, str, Any]],
+) -> pd.DataFrame:
     uri = delta_uri(settings, location)
     try:
-        return DeltaTable(uri, storage_options=settings.delta_storage_options()).to_pandas()
+        table = DeltaTable(uri, storage_options=settings.delta_storage_options())
     except TableNotFoundError:
-        return pd.DataFrame()
+        return pd.DataFrame(columns=columns)
+    return table.to_pandas(columns=columns, filters=filters)
+
+
+def load_monitoring_inputs(
+    settings: Settings, window_start: datetime, window_end: datetime
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    audits = _read_delta(
+        settings,
+        settings.prediction_audits_table,
+        list(PredictionAudit.model_fields),
+        [("served_at", ">=", window_start), ("served_at", "<", window_end)],
+    )
+    if audits.empty:
+        return audits, pd.DataFrame(columns=OBSERVATION_COLUMNS)
+    # stale features put target_at before the window, so bound labels by the audits instead
+    tolerance = timedelta(seconds=settings.monitoring_label_tolerance_seconds)
+    earliest = audits["target_at"].min() - tolerance
+    latest = audits["target_at"].max() + tolerance
+    observations = _read_delta(
+        settings,
+        settings.observations_table,
+        OBSERVATION_COLUMNS,
+        [
+            ("last_reported", ">=", math.floor(earliest.timestamp())),
+            ("last_reported", "<=", math.ceil(latest.timestamp())),
+        ],
+    )
+    return audits, observations
 
 
 def run_monitoring(settings: Settings, *, now: datetime | None = None) -> dict[str, Any]:
     window_end = (now or datetime.now(UTC)).astimezone(UTC)
     window_start = window_end - timedelta(hours=settings.monitoring_window_hours)
-    audits = _read_delta(settings, settings.prediction_audits_table)
-    observations = _read_delta(settings, settings.observations_table)
-    if audits.empty:
-        audits = pd.DataFrame(
-            columns=[
-                "served_at",
-                "feature_observed_at",
-                "target_at",
-                "model_version",
-                "station_id",
-                "raw_prediction",
-                "predicted_available_bikes_15m",
-                *FEATURE_COLUMNS,
-            ]
-        )
-    if observations.empty:
-        observations = pd.DataFrame(
-            columns=["station_id", "last_reported", "num_bikes_available"]
-        )
+    audits, observations = load_monitoring_inputs(settings, window_start, window_end)
 
     model, version = load_aliased_model(settings)
     model_version = str(version.version)

@@ -1,16 +1,25 @@
 x-pipeline-environment: &pipeline-environment
+  BIKE_FEED_URL: ${BIKE_FEED_URL:-https://gbfs.citibikenyc.com/gbfs/2.3/gbfs.json}
+  BIKE_SYSTEM_ID: ${BIKE_SYSTEM_ID:-citibike-nyc}
   BIKE_KAFKA_BOOTSTRAP_SERVERS: kafka:19092
   BIKE_KAFKA_TOPIC: ${BIKE_KAFKA_TOPIC:-bike.station_status.v1}
   BIKE_KAFKA_GROUP_ID: ${BIKE_KAFKA_GROUP_ID:-bike-pipeline-v1}
   BIKE_PREDICTION_AUDIT_TOPIC: ${BIKE_PREDICTION_AUDIT_TOPIC:-bike.prediction_audit.v1}
   BIKE_PREDICTION_AUDIT_GROUP_ID: ${BIKE_PREDICTION_AUDIT_GROUP_ID:-bike-prediction-audit-v1}
   BIKE_DATA_DIR: /opt/airflow/data
+  BIKE_BATCH_SIZE: ${BIKE_BATCH_SIZE:-5000}
+  BIKE_BATCH_TIMEOUT_SECONDS: ${BIKE_BATCH_TIMEOUT_SECONDS:-30}
+  BIKE_POLL_SECONDS: ${BIKE_POLL_SECONDS:-60}
+  BIKE_METADATA_REFRESH_SECONDS: ${BIKE_METADATA_REFRESH_SECONDS:-3600}
+  BIKE_STALE_SECONDS: ${BIKE_STALE_SECONDS:-900}
+  BIKE_REPAIR_LIMIT: ${BIKE_REPAIR_LIMIT:-2}
+  BIKE_HTTP_TIMEOUT_SECONDS: ${BIKE_HTTP_TIMEOUT_SECONDS:-20}
   BIKE_STORAGE_BACKEND: delta
-  BIKE_S3_ENDPOINT: http://minio:9000
+  BIKE_S3_ENDPOINT: http://seaweedfs:8333
   BIKE_S3_BUCKET: ${BIKE_S3_BUCKET:-bike-lake}
   BIKE_S3_REGION: ${BIKE_S3_REGION:-us-east-1}
-  BIKE_S3_ACCESS_KEY_ID: ${BIKE_S3_ACCESS_KEY_ID:-minioadmin}
-  BIKE_S3_SECRET_ACCESS_KEY: ${BIKE_S3_SECRET_ACCESS_KEY:-minioadmin}
+  BIKE_S3_ACCESS_KEY_ID: ${BIKE_S3_ACCESS_KEY_ID:-seaweedadmin}
+  BIKE_S3_SECRET_ACCESS_KEY: ${BIKE_S3_SECRET_ACCESS_KEY:-seaweedadmin}
   BIKE_S3_ALLOW_HTTP: "true"
   BIKE_OBSERVATIONS_TABLE: ${BIKE_OBSERVATIONS_TABLE:-delta/station_observations}
   BIKE_PREDICTION_AUDITS_TABLE: ${BIKE_PREDICTION_AUDITS_TABLE:-delta/prediction_audits}
@@ -23,7 +32,7 @@ x-pipeline-environment: &pipeline-environment
   BIKE_DBT_LOG_PATH: /opt/airflow/data/dbt/logs
   BIKE_TRAINING_SOURCE: ${BIKE_TRAINING_SOURCE:-synthetic}
   BIKE_SYNTHETIC_RAW_HISTORY_PATH: /opt/airflow/data/training/synthetic_observations.parquet
-  BIKE_DUCKDB_S3_ENDPOINT: minio:9000
+  BIKE_DUCKDB_S3_ENDPOINT: seaweedfs:8333
   BIKE_FEAST_REPO_PATH: /opt/airflow/project/feature_repo
   BIKE_FEAST_HISTORY_PATH: /opt/airflow/data/feast/station_features_history.parquet
   BIKE_FEAST_REGISTRY_PATH: /opt/airflow/data/feast/registry.db
@@ -43,7 +52,7 @@ x-pipeline-environment: &pipeline-environment
   BIKE_MONITORING_MIN_LABEL_COVERAGE: ${BIKE_MONITORING_MIN_LABEL_COVERAGE:-0.9}
   BIKE_MONITORING_PSI_WARNING: ${BIKE_MONITORING_PSI_WARNING:-0.1}
   BIKE_MONITORING_PSI_FAILURE: ${BIKE_MONITORING_PSI_FAILURE:-0.25}
-  BIKE_OPENAI_MODEL: ${BIKE_OPENAI_MODEL:-gpt-4.1-mini}
+  BIKE_OPENAI_MODEL: ${BIKE_OPENAI_MODEL:-gpt-6-luna}
   BIKE_FIXTURE_MODE: ${BIKE_FIXTURE_MODE:-false}
   OPENAI_API_KEY: ${OPENAI_API_KEY:-}
 
@@ -75,8 +84,8 @@ x-airflow-common: &airflow-common
       condition: service_healthy
     kafka:
       condition: service_healthy
-    minio-init:
-      condition: service_completed_successfully
+    seaweedfs:
+      condition: service_healthy
     redis:
       condition: service_healthy
     mlflow:
@@ -112,32 +121,36 @@ services:
       retries: 12
       start_period: 20s
 
-  minio:
-    image: quay.io/minio/minio:RELEASE.2025-09-07T16-13-09Z
-    command: server /data --console-address ":9001"
-    environment:
-      MINIO_ROOT_USER: ${BIKE_S3_ACCESS_KEY_ID:-minioadmin}
-      MINIO_ROOT_PASSWORD: ${BIKE_S3_SECRET_ACCESS_KEY:-minioadmin}
-    ports:
-      - "127.0.0.1:9000:9000"
-      - "127.0.0.1:9001:9001"
-    volumes:
-      - minio-data:/data
-
-  minio-init:
-    image: quay.io/minio/mc:RELEASE.2025-08-13T08-35-41Z
-    depends_on:
-      - minio
-    entrypoint: ["/bin/sh", "-c"]
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.55
     command:
-      - >-
-        until mc alias set local http://minio:9000
-        "$${MINIO_ROOT_USER}" "$${MINIO_ROOT_PASSWORD}"; do sleep 2; done;
-        mc mb --ignore-existing "local/$${BIKE_S3_BUCKET}"
+      - mini
+      - -dir=/data
+      - -ip=seaweedfs
+      - -ip.bind=0.0.0.0
+      - -s3.port.iceberg=0
+      - -webdav=false
+      - -admin.ui=false
+      - -master.telemetry=false
     environment:
-      MINIO_ROOT_USER: ${BIKE_S3_ACCESS_KEY_ID:-minioadmin}
-      MINIO_ROOT_PASSWORD: ${BIKE_S3_SECRET_ACCESS_KEY:-minioadmin}
-      BIKE_S3_BUCKET: ${BIKE_S3_BUCKET:-bike-lake}
+      AWS_ACCESS_KEY_ID: ${BIKE_S3_ACCESS_KEY_ID:-seaweedadmin}
+      AWS_SECRET_ACCESS_KEY: ${BIKE_S3_SECRET_ACCESS_KEY:-seaweedadmin}
+      S3_BUCKET: ${BIKE_S3_BUCKET:-bike-lake}
+    ports:
+      - "127.0.0.1:8333:8333"
+    volumes:
+      - seaweedfs-data:/data
+    healthcheck:
+      # the bucket is created after the S3 endpoint starts, so wait for both
+      test:
+        - CMD-SHELL
+        - >-
+          curl -sf http://localhost:8333/healthz &&
+          curl -sf -o /dev/null "http://localhost:8888/buckets/$${S3_BUCKET}/"
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 10s
 
   postgres:
     image: postgres:15-alpine
@@ -183,17 +196,17 @@ services:
       - --allowed-hosts
       - "*"
     environment:
-      MLFLOW_S3_ENDPOINT_URL: http://minio:9000
-      AWS_ACCESS_KEY_ID: ${BIKE_S3_ACCESS_KEY_ID:-minioadmin}
-      AWS_SECRET_ACCESS_KEY: ${BIKE_S3_SECRET_ACCESS_KEY:-minioadmin}
+      MLFLOW_S3_ENDPOINT_URL: http://seaweedfs:8333
+      AWS_ACCESS_KEY_ID: ${BIKE_S3_ACCESS_KEY_ID:-seaweedadmin}
+      AWS_SECRET_ACCESS_KEY: ${BIKE_S3_SECRET_ACCESS_KEY:-seaweedadmin}
       AWS_DEFAULT_REGION: ${BIKE_S3_REGION:-us-east-1}
     ports:
       - "127.0.0.1:5000:5000"
     volumes:
       - ./data/mlflow:/mlflow
     depends_on:
-      minio-init:
-        condition: service_completed_successfully
+      seaweedfs:
+        condition: service_healthy
     healthcheck:
       test:
         - CMD
@@ -288,12 +301,12 @@ services:
     depends_on:
       kafka:
         condition: service_healthy
-      minio-init:
-        condition: service_completed_successfully
+      seaweedfs:
+        condition: service_healthy
     restart: unless-stopped
 
 volumes:
   kafka-data:
-  minio-data:
+  seaweedfs-data:
   postgres-data:
   redis-data:

@@ -35,7 +35,14 @@ class PipelineState(TypedDict, total=False):
 def _plan_with_openai(
     settings: Settings, state: PipelineState
 ) -> tuple[TransformPlan, PlannerCall]:
-    llm = ChatOpenAI(model=settings.openai_model, temperature=0, max_retries=2, timeout=60)
+    llm = ChatOpenAI(
+        model=settings.openai_model,
+        temperature=0,
+        # GPT-6 models accept temperature only with reasoning disabled
+        reasoning_effort="none",
+        max_retries=2,
+        timeout=60,
+    )
     structured = llm.with_structured_output(
         TransformPlan, method="json_schema", include_raw=True
     )
@@ -87,17 +94,18 @@ def build_graph(
 
     def profiler(state: PipelineState) -> dict[str, Any]:
         return {
-            "profile": profile_records.invoke(
-                {"records": state["batch"]["records"], "stale_seconds": settings.stale_seconds}
-            )
+            "profile": profile_records(state["batch"]["records"], settings.stale_seconds)
         }
 
     def planner(state: PipelineState) -> dict[str, Any]:
         calls = state["planner_calls"]
+        profile = state["profile"]
+        has_candidates = profile["alias_candidates"] or profile["within_freshness_grace"]
         if planner_override:
             plan = planner_override(state)
-        elif fixture:
-            plan = reference_plan(state["profile"])
+        elif fixture or not has_candidates:
+            # without candidates the executor rejects every plan but the reference one
+            plan = reference_plan(profile)
         else:
             plan, call = _plan_with_openai(settings, state)
             calls = [*calls, call.model_dump()]
@@ -109,13 +117,11 @@ def build_graph(
 
     def executor(state: PipelineState) -> dict[str, Any]:
         return {
-            "result": execute_plan.invoke(
-                {
-                    "records": state["batch"]["records"],
-                    "plan": state["plan"],
-                    "stale_seconds": settings.stale_seconds,
-                    "profile": state["profile"],
-                }
+            "result": execute_plan(
+                records=state["batch"]["records"],
+                plan=state["plan"],
+                stale_seconds=settings.stale_seconds,
+                profile=state["profile"],
             )
         }
 
