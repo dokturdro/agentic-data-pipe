@@ -12,6 +12,7 @@ dependencies = [
     "langgraph>=1,<2",
     "feast[redis]>=0.60,<1",
     "fastapi>=0.115,<1",
+    "matplotlib>=3.9,<4",
     "mlflow>=3,<4",
     "numpy>=2,<3",
     "pandas>=2.2,<3",

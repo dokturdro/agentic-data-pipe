@@ -20,6 +20,7 @@ from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 
 from agenticdatapipe.config import Settings
+from agenticdatapipe.diagnostics import log_model_diagnostics
 from agenticdatapipe.storage import atomic_parquet
 
 FEATURE_COLUMNS = [
@@ -205,6 +206,9 @@ def train_and_register_model(settings: Settings) -> dict[str, Any]:
         "validation_mae": validation_mae,
         "baseline_validation_mae": baseline_mae,
         "test_mae": float(mean_absolute_error(test[TARGET_COLUMN], test_prediction)),
+        "baseline_test_mae": float(
+            mean_absolute_error(test[TARGET_COLUMN], test["available_bikes"])
+        ),
         "test_rmse": float(mean_squared_error(test[TARGET_COLUMN], test_prediction) ** 0.5),
         "test_r2": float(r2_score(test[TARGET_COLUMN], test_prediction)),
     }
@@ -225,6 +229,7 @@ def train_and_register_model(settings: Settings) -> dict[str, Any]:
             }
         )
         mlflow.log_metrics(metrics)
+        log_model_diagnostics(model, test, test[FEATURE_COLUMNS], test[TARGET_COLUMN])
         mlflow.log_dict(
             {
                 "source": settings.training_source,
