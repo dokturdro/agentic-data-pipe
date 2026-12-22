@@ -123,7 +123,7 @@ def run(snapshot_path: Path, timeout: int, fixture: bool) -> dict[str, Any]:
     snapshot = json.loads(snapshot_path.read_text(encoding="utf-8-sig"))
     events = snapshot_events(snapshot)
     producer_settings = Settings(
-        kafka_bootstrap_servers="localhost:9092",
+        kafka_bootstrap_servers="127.0.0.1:9092",
         kafka_topic=topic,
         kafka_group_id=group_id,
     )

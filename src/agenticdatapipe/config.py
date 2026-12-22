@@ -10,7 +10,7 @@ class Settings(BaseSettings):
 
     feed_url: str = "https://gbfs.citibikenyc.com/gbfs/2.3/gbfs.json"
     system_id: str = "citibike-nyc"
-    kafka_bootstrap_servers: str = "localhost:9092"
+    kafka_bootstrap_servers: str = "127.0.0.1:9092"
     kafka_topic: str = "bike.station_status.v1"
     kafka_group_id: str = "bike-pipeline-v1"
     prediction_audit_topic: str = "bike.prediction_audit.v1"
