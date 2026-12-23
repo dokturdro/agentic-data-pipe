@@ -21,6 +21,7 @@ flowchart LR
     Graph -->|repair infeasible choice up to twice| Graph
     Graph --> Delta[(Delta Lake on SeaweedFS)]
     Graph --> Audit[Reports and quarantine]
+    Graph -->|latest station features| Redis
     History[Raw synthetic or collected history] --> dbt[dbt feature models and tests]
     Delta --> dbt
     dbt --> Feast[Feast offline features]

@@ -246,7 +246,7 @@ agent:['LangGraph agent','The loop at the top of this page. It handles up to 5,0
 delta:['Delta Lake','Versioned tables on SeaweedFS, a local S3-style store. One holds station reports, one holds prediction logs. Rows merge on event ID, so replays don’t create duplicates.','src/agenticdatapipe/storage.py'],
 hist:['Station history','Synthetic by default: 30 days for 8 invented stations. A setting switches it to the reports collected in Delta Lake.','src/agenticdatapipe/training.py'],
 dbt:['dbt','Turns history into six inputs plus the answer to learn, the bike count 15 minutes later, then tests the result.','dbt/models/'],
-feast:['Feast and Redis','Feast serves the same features twice: as history for training, and through Redis as the latest value per station for the API.','feature_repo/features.py'],
+feast:['Feast and Redis','Feast serves the same features twice: as history for training, and through Redis as the latest value per station for the API. Redis is refreshed after every live batch.','feature_repo/features.py'],
 train:['Training','Fits gradient-boosted trees on the oldest 70% of the data, validates on the next 15% and tests on the newest 15%.','src/agenticdatapipe/training.py'],
 reg:['MLflow registry','Stores every model version. The “champion” label marks the live one, and moves only when a new model beats the no-change guess.','src/agenticdatapipe/training.py'],
 client:['Client app','Sends a station ID to /predict and gets back a whole number of bikes.','src/agenticdatapipe/api.py'],

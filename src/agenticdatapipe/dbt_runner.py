@@ -41,6 +41,10 @@ def build_training_dataset(settings: Settings) -> dict[str, Any]:
             "DBT_LOG_PATH": _absolute(settings.dbt_log_path),
             "PYTHONUTF8": "1",
             "BIKE_TRAINING_SOURCE": settings.training_source,
+            # training labels follow the same matching rule as production monitoring
+            "BIKE_MONITORING_LABEL_TOLERANCE_SECONDS": str(
+                settings.monitoring_label_tolerance_seconds
+            ),
             "BIKE_SYNTHETIC_RAW_HISTORY_PATH": _absolute(
                 settings.synthetic_raw_history_path
             ),

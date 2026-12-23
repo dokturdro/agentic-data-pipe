@@ -74,6 +74,14 @@ def process_station_batch() -> dict[str, Any]:
     return run_batch(settings, fixture=settings.fixture_mode)
 
 
+def publish_batch_features(report: dict[str, Any]) -> dict[str, Any]:
+    from agenticdatapipe.online import publish_online_features
+
+    if "batch_id" not in report:
+        return {"status": "empty"}
+    return publish_online_features(Settings(), report["batch_id"])
+
+
 def prepare_training_history() -> dict[str, Any]:
     from agenticdatapipe.training import generate_synthetic_observations
 

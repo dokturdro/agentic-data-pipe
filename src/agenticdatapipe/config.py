@@ -58,7 +58,8 @@ class Settings(BaseSettings):
     synthetic_station_count: int = Field(default=8, ge=2)
     synthetic_seed: int = 42
     monitoring_window_hours: int = Field(default=24, ge=1)
-    monitoring_label_tolerance_seconds: int = Field(default=120, ge=0)
+    # below the 15-minute horizon, so a row can never match itself as its own label
+    monitoring_label_tolerance_seconds: int = Field(default=120, ge=0, lt=900)
     monitoring_min_samples: int = Field(default=100, ge=1)
     monitoring_min_label_coverage: float = Field(default=0.9, ge=0, le=1)
     monitoring_psi_warning: float = Field(default=0.1, ge=0)

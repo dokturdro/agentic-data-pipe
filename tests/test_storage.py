@@ -101,7 +101,8 @@ def test_airflow_dag_declares_sensor_before_graph():
     assert 'dag_id="bike_station_pipeline"' in source
     assert "mode=\"reschedule\"" in source
     assert "max_active_runs=1" in source
-    assert "wait_for_events >> run_graph()" in source
+    assert "wait_for_events >> report" in source
+    assert "publish(report)" in source
 
 
 @pytest.mark.integration

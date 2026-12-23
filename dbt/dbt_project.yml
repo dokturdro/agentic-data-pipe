@@ -11,6 +11,7 @@ clean-targets:
 
 vars:
   training_source: "{{ env_var('BIKE_TRAINING_SOURCE', 'synthetic') }}"
+  label_tolerance_seconds: "{{ env_var('BIKE_MONITORING_LABEL_TOLERANCE_SECONDS', '120') }}"
 
 models:
   agenticdatapipe:

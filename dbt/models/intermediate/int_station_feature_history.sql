@@ -1,18 +1,27 @@
-with sequenced as (
+{% set tolerance = "interval '" ~ var('label_tolerance_seconds') ~ " seconds'" %}
+
+with observations as (
     select
-        station_id,
-        event_timestamp,
-        available_bikes,
-        available_docks,
-        capacity,
-        source_name,
-        lead(event_timestamp) over station_window as next_event_timestamp,
-        lead(available_bikes) over station_window as next_available_bikes
+        *,
+        event_timestamp + interval '15 minutes' as target_at
     from {{ ref('stg_training_observations') }}
-    window station_window as (
-        partition by station_id
-        order by event_timestamp
-    )
+),
+
+-- the closest reports on either side of the target time
+neighbours as (
+    select
+        observations.*,
+        earlier.available_bikes as earlier_bikes,
+        observations.target_at - earlier.event_timestamp as earlier_gap,
+        later.available_bikes as later_bikes,
+        later.event_timestamp - observations.target_at as later_gap
+    from observations
+    asof left join observations as earlier
+        on observations.station_id = earlier.station_id
+        and observations.target_at >= earlier.event_timestamp
+    asof left join observations as later
+        on observations.station_id = later.station_id
+        and observations.target_at <= later.event_timestamp
 )
 
 select
@@ -25,10 +34,14 @@ select
     available_docks,
     capacity,
     cast(available_bikes as double) / capacity as availability_ratio,
-    case
-        when next_event_timestamp = event_timestamp + interval '15 minutes'
-            then cast(next_available_bikes as double)
-        else null
-    end as target_available_bikes_15m,
+    cast(
+        case
+            when earlier_gap <= {{ tolerance }}
+                and (later_gap is null or earlier_gap <= later_gap)
+                then earlier_bikes
+            when later_gap <= {{ tolerance }}
+                then later_bikes
+        end as double
+    ) as target_available_bikes_15m,
     source_name
-from sequenced
+from neighbours

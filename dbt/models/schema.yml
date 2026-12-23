@@ -16,7 +16,7 @@ models:
         data_tests: [not_null]
 
   - name: station_features_history
-    description: Point-in-time station features and exact 15-minute training labels for Feast.
+    description: Point-in-time station features and 15-minute training labels for Feast.
     columns:
       - name: station_id
         data_tests: [not_null]
@@ -38,17 +38,24 @@ models:
         data_tests: [not_null]
 
 unit_tests:
-  - name: exact_fifteen_minute_labels
-    description: Labels only the next observation when it is exactly fifteen minutes later.
+  - name: fifteen_minute_labels_within_tolerance
+    description: Labels with the closest report within two minutes of fifteen minutes later.
     model: int_station_feature_history
+    overrides:
+      vars:
+        label_tolerance_seconds: 120
     given:
       - input: ref('stg_training_observations')
         rows:
           - {station_id: one, event_timestamp: '2026-01-01 00:00:00+00', available_bikes: 5, available_docks: 5, capacity: 10, source_name: synthetic}
-          - {station_id: one, event_timestamp: '2026-01-01 00:15:00+00', available_bikes: 4, available_docks: 6, capacity: 10, source_name: synthetic}
-          - {station_id: one, event_timestamp: '2026-01-01 00:45:00+00', available_bikes: 3, available_docks: 7, capacity: 10, source_name: synthetic}
+          - {station_id: one, event_timestamp: '2026-01-01 00:14:30+00', available_bikes: 4, available_docks: 6, capacity: 10, source_name: synthetic}
+          - {station_id: one, event_timestamp: '2026-01-01 00:15:40+00', available_bikes: 3, available_docks: 7, capacity: 10, source_name: synthetic}
+          - {station_id: one, event_timestamp: '2026-01-01 00:31:30+00', available_bikes: 2, available_docks: 8, capacity: 10, source_name: synthetic}
+          - {station_id: one, event_timestamp: '2026-01-01 00:48:31+00', available_bikes: 1, available_docks: 9, capacity: 10, source_name: synthetic}
     expect:
       rows:
         - {station_id: one, event_timestamp: '2026-01-01 00:00:00+00', feature_observed_at: 1767225600, hour_utc: 0, day_of_week: 3, available_bikes: 5, available_docks: 5, capacity: 10, availability_ratio: 0.5, target_available_bikes_15m: 4.0, source_name: synthetic}
-        - {station_id: one, event_timestamp: '2026-01-01 00:15:00+00', feature_observed_at: 1767226500, hour_utc: 0, day_of_week: 3, available_bikes: 4, available_docks: 6, capacity: 10, availability_ratio: 0.4, target_available_bikes_15m: null, source_name: synthetic}
-        - {station_id: one, event_timestamp: '2026-01-01 00:45:00+00', feature_observed_at: 1767228300, hour_utc: 0, day_of_week: 3, available_bikes: 3, available_docks: 7, capacity: 10, availability_ratio: 0.3, target_available_bikes_15m: null, source_name: synthetic}
+        - {station_id: one, event_timestamp: '2026-01-01 00:14:30+00', feature_observed_at: 1767226470, hour_utc: 0, day_of_week: 3, available_bikes: 4, available_docks: 6, capacity: 10, availability_ratio: 0.4, target_available_bikes_15m: 2.0, source_name: synthetic}
+        - {station_id: one, event_timestamp: '2026-01-01 00:15:40+00', feature_observed_at: 1767226540, hour_utc: 0, day_of_week: 3, available_bikes: 3, available_docks: 7, capacity: 10, availability_ratio: 0.3, target_available_bikes_15m: 2.0, source_name: synthetic}
+        - {station_id: one, event_timestamp: '2026-01-01 00:31:30+00', feature_observed_at: 1767227490, hour_utc: 0, day_of_week: 3, available_bikes: 2, available_docks: 8, capacity: 10, availability_ratio: 0.2, target_available_bikes_15m: null, source_name: synthetic}
+        - {station_id: one, event_timestamp: '2026-01-01 00:48:31+00', feature_observed_at: 1767228511, hour_utc: 0, day_of_week: 3, available_bikes: 1, available_docks: 9, capacity: 10, availability_ratio: 0.1, target_available_bikes_15m: null, source_name: synthetic}

@@ -3,7 +3,11 @@ from datetime import UTC, datetime, timedelta
 from airflow.providers.standard.sensors.python import PythonSensor
 from airflow.sdk import dag, task
 
-from agenticdatapipe.airflow_tasks import kafka_has_backlog, process_station_batch
+from agenticdatapipe.airflow_tasks import (
+    kafka_has_backlog,
+    process_station_batch,
+    publish_batch_features,
+)
 
 
 @dag(
@@ -33,7 +37,13 @@ def bike_station_pipeline():
     def run_graph() -> dict:
         return process_station_batch()
 
-    wait_for_events >> run_graph()
+    @task(task_id="publish_online_features")
+    def publish(report: dict) -> dict:
+        return publish_batch_features(report)
+
+    report = run_graph()
+    wait_for_events >> report
+    publish(report)
 
 
 bike_station_pipeline()
