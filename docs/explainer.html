@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Bike pipeline explainer</title>
+<meta name="claude:search" content="Interactive explainer of a Citi Bike data and machine learning pipeline. The reader plays the AI planner, runs batches of station records through the agent loop, explores the system's four flows and checks a 15-minute bike forecast. Cobalt blue and white with dock-style bars; a simulator, architecture walkthrough and system diagram.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass+Mono:wght@500&family=Overpass:wght@400;600;800&display=swap">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#fff,#10151b);--ink:light-dark(#141a20,#eef1f4);--dim:light-dark(#56606a,#a5b0bb);--line:light-dark(#d3d8dc,#35404b);
+--blue:light-dark(#0b4bd0,#7ba6ff);--field:light-dark(#0b4bd0,#0c2f80);--on:light-dark(#fff,#10151b);
+--hot:#ff6a2b;--road:light-dark(#1d242b,#080b0f);--soft:light-dark(#f1f2f0,#1a222b)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*,::before,::after{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 Overpass,"Segoe UI",sans-serif;overflow-x:clip}
+section{padding:clamp(36px,5vw,72px) max(5vw,16px)}
+section>*{max-width:1240px;margin-inline:auto}
+h1,h2{line-height:1.05;font-weight:800;margin-block:0 14px;text-wrap:balance}
+h1{font-size:clamp(34px,5vw,52px)}h2{font-size:clamp(30px,3.6vw,40px)}
+h3{font-size:19px;line-height:1.2;margin:0}
+p{margin:0}.lead{margin-bottom:28px}.lead span{display:block;max-width:66ch}
+code{font:500 .86em "Overpass Mono",Consolas,monospace;overflow-wrap:anywhere}
+ul,ol{list-style:none;margin:0;padding:0}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;min-height:44px;border:2px solid var(--line);border-radius:8px;background:none;padding:6px 14px}
+button[aria-pressed=true]{border-color:var(--blue);background:var(--blue);color:var(--on)}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+.hero{background:var(--field);color:#fff}
+.sim{background:var(--bg);color:var(--ink);border-radius:14px;padding:clamp(16px,2.4vw,30px)}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.go{background:var(--hot);border-color:var(--hot);color:#141a20;font-weight:800;padding-inline:22px}
+/* agent loop */
+.loop{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));margin-block:26px 8px}
+.loop li:not(.back){position:relative;padding:32px 6px 8px 0}
+.loop li:not(.back)::before{content:"";position:absolute;top:9px;left:0;right:0;height:6px;background:var(--line)}
+.loop li:nth-child(6)::before{right:auto!important;width:12px}
+.loop li:not(.back)::after{content:"";position:absolute;top:0;left:0;width:24px;height:24px;border-radius:50%;background:var(--bg);border:6px solid var(--line)}
+.loop li.past::before{background:var(--blue)!important}
+.loop li.past::after{border-color:var(--blue);background:var(--blue)}.loop li.now::after{border-color:var(--hot)}
+.loop li.bad::after{border-color:var(--hot);background:var(--hot)}
+.loop b,.loop small{display:block;line-height:1.3}.loop small{font-size:14px;color:var(--dim);min-height:2.6em}
+.back{grid-column:3/6;grid-row:2;margin-right:calc(33.33% - 12px);margin-left:12px;height:40px;border:3px dashed var(--line);border-top:0;border-radius:0 0 12px 12px;font-size:14px;display:grid;place-items:center;color:var(--dim);line-height:1.2;text-align:center}
+.back.on{border-color:var(--hot);color:var(--ink);font-weight:600}
+.plan{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.7fr);gap:clamp(20px,3vw,44px);margin-top:26px}
+.plan h3{margin-bottom:12px}
+.sw{display:grid;grid-template-columns:52px minmax(0,1fr);gap:12px;padding-block:12px;border-top:1px solid var(--line);cursor:pointer;min-height:44px}
+.sw input{appearance:none;margin:2px 0 0;width:52px;height:28px;border-radius:14px;background:var(--dim);position:relative;cursor:pointer}
+.sw input::after{content:"";position:absolute;inset:4px auto 4px 4px;width:20px;border-radius:50%;background:#fff;transition:translate .15s}
+.sw input:checked{background:var(--blue)}.sw input:checked::after{translate:24px}
+.sw b{display:block;line-height:1.3}.sw small{font-size:15px;color:var(--dim);display:block;line-height:1.4}
+.msg{border-top:1px solid var(--line);padding-top:14px;margin-top:14px;min-height:7.5em}.msg b{font-size:20px;line-height:1.25;display:block;margin-bottom:4px}
+.recs li{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1.3fr) minmax(0,1.2fr);gap:4px 16px;align-items:center;padding-block:10px;border-top:1px solid var(--line);line-height:1.3}
+.recs small{display:block;font-size:14px;color:var(--dim)}
+.dock{display:block;height:18px;border-radius:3px;background:repeating-linear-gradient(90deg,transparent 0 calc(100%/var(--c) - 2px),var(--bg) 0 calc(100%/var(--c))),linear-gradient(90deg,var(--f) calc(100%*var(--n)/var(--c)),var(--line) 0);--f:var(--dim)}
+.keep .dock{--f:var(--blue)}.drop .dock{--f:var(--hot)}
+.out{font-weight:600}.keep .out{color:var(--blue)}.drop .out{border-bottom:3px solid var(--hot);justify-self:start}
+/* flows */
+.lane{display:grid;grid-template-columns:150px minmax(0,1fr);gap:18px;padding-block:16px;border-top:2px solid var(--ink)}
+.lane small{font-size:15px;color:var(--dim);line-height:1.35;display:block}
+.stops{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:22px}
+.stops li{position:relative;display:grid}
+.stops li+li::before{content:"";position:absolute;left:-18px;top:50%;width:9px;height:9px;border:solid var(--dim);border-width:3px 3px 0 0;rotate:45deg;translate:0 -50%}
+.stops button{text-align:start;padding:10px 12px;line-height:1.25;background:var(--soft);border-color:transparent}
+.stops button b,.stops button small{display:block}.stops button small{font-size:14px;color:inherit;opacity:.85}
+.stops button.same{background:var(--field);color:#fff}
+.stops button[aria-pressed=true]{background:var(--field);color:#fff;border-color:var(--hot)}
+.info{grid-column:2;min-height:6em}
+.info p{max-width:68ch}.info code{color:var(--dim)}
+/* forecast */
+.two{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:clamp(24px,4vw,56px);align-items:center}
+svg{display:block;width:100%;height:330px;font:600 14px Overpass,sans-serif}
+.ctl label{display:flex;justify-content:space-between;gap:12px;font-weight:600}
+input[type=range]{width:100%;height:44px;margin:0 0 6px;accent-color:var(--blue)}
+.say{font-size:22px;line-height:1.3;font-weight:800;min-height:5.2em}
+table{width:100%;border-collapse:collapse;margin-top:36px;font-size:16px}th,td{text-align:start;padding:10px 14px 10px 0;border-top:1px solid var(--line);vertical-align:top}thead th{border-top:0;border-bottom:2px solid var(--ink)}
+.tint{background:var(--soft)}.bars{display:grid;gap:16px}.bars div{margin-bottom:-10px;display:flex;justify-content:space-between;font-weight:600}.bars i{display:block;height:34px;background:var(--dim)}.bars .m{background:var(--blue)}
+.road{background:var(--road);color:#eef1f4}.road ol{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(22px,3vw,44px)}.road li{border-top:4px solid var(--hot);padding-top:14px}.road h3{margin-bottom:8px}.road code{color:#c3ccd4}
+@media(max-width:760px){
+.loop{grid-template-columns:minmax(0,1fr) 92px;margin-bottom:0}.loop li:not(.back){grid-column:1;padding:0 0 16px 38px;min-height:62px}
+.loop li:not(.back)::before{top:0;bottom:0;left:9px;right:auto;width:6px;height:auto}.loop li:nth-child(6)::before{width:6px;height:12px;bottom:auto}.loop small{min-height:0}
+.back{grid-column:2;grid-row:3/6;height:auto;margin:12px 0 48px;border:3px dashed var(--line);border-left:0;border-radius:0 12px 12px 0;padding:6px}
+.plan,.two,.lane{grid-template-columns:minmax(0,1fr)}.lane{gap:10px}.info{grid-column:1;min-height:0}.stops button{display:flex;justify-content:space-between;align-items:center;gap:12px}.stops button small{text-align:end}
+.stops{grid-template-columns:minmax(0,1fr);gap:20px}.stops li+li::before{left:50%;top:-14px;rotate:135deg;translate:-50% 0}
+.road ol{grid-template-columns:minmax(0,1fr)}.msg{min-height:0}}
+@media(max-width:560px){.recs li{grid-template-columns:minmax(0,1fr) minmax(0,1.5fr)}.recs .out{grid-column:1/-1}
+.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-top:1px solid var(--line)}.stack td{border:0;padding:2px 0 2px 5em;position:relative}.stack td::before{content:attr(data-l);position:absolute;left:0;color:var(--dim)}.stack td:first-child{padding-left:0;font-weight:600}.stack td:first-child::before{content:none}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<section class="hero">
+<h1>Play the agent in a bike data pipeline</h1>
+<p class="lead"><span>Citi Bike stations report how many bikes they hold, and some reports arrive late or with a renamed field. An AI model may make only two choices about them. Fixed code does everything else. Make those choices yourself and run the batch.</span></p>
+<div class="sim">
+<div class="row" id="sets" role="group" aria-label="Batch"></div>
+<ol class="loop" id="loop"></ol>
+<div class="plan">
+<div>
+<h3>Your plan</h3>
+<label class="sw" for="alias"><input type="checkbox" role="switch" id="alias"><span><b>Accept the renamed count</b><small>Read <code>bikes_available</code> when <code>num_bikes_available</code> is missing</small></span></label>
+<label class="sw" for="grace"><input type="checkbox" role="switch" id="grace"><span><b>Allow 15 more minutes</b><small>Reports are normally stale after 15 minutes; this makes it 30</small></span></label>
+<div class="row" style="margin-top:12px"><button class="go" id="run">Run batch</button><button id="step">Step</button><button id="ref">Use reference plan</button></div>
+<p class="msg" id="msg" aria-live="polite"></p>
+</div>
+<div><h3 id="rh"></h3><ul class="recs" id="recs"></ul></div>
+</div>
+</div>
+</section>
+
+<section>
+<h2>Four flows share the same few stores</h2>
+<p class="lead"><span>Pick any step to see what it does. Steps in blue are the same component appearing in another flow, which is how the flows connect.</span></p>
+<div id="lanes"></div>
+</section>
+
+<section class="tint">
+<h2>A forecast is graded 15 minutes later</h2>
+<p class="lead"><span>Every prediction is logged with its target time. Monitoring then looks for a real count from the same station within two minutes of that time, and compares the forecast with simply assuming nothing changes. Example station with 11 bikes and 22 docks in total.</span></p>
+<div class="two">
+<svg id="fc" role="img" aria-label="Forecast, no-change baseline and real bike count over 20 minutes"></svg>
+<div class="ctl">
+<p class="say" id="say" aria-live="polite"></p>
+<label for="raw">Raw model output<output id="rawo" for="raw"></output></label><input type="range" id="raw" min="-3" max="25" step="0.1" value="8.3">
+<label for="act">Real count<output id="acto" for="act"></output></label><input type="range" id="act" min="0" max="22" value="9">
+<label for="at">Real count arrives<output id="ato" for="at"></output></label><input type="range" id="at" min="10" max="20" step="0.5" value="14.5">
+</div>
+</div>
+<table class="stack">
+<thead><tr><th>Hourly check, last 24 hours</th><th>Warns</th><th>Fails</th></tr></thead>
+<tbody>
+<tr><td>Forecasts with a real count to compare</td><td data-l="Warns">Under 90%, or fewer than 100</td><td data-l="Fails">Never</td></tr>
+<tr><td>Age of the station data used</td><td data-l="Warns">Any over 15 minutes</td><td data-l="Fails">Never</td></tr>
+<tr><td>Impossible inputs, such as more bikes than docks</td><td data-l="Warns">Never</td><td data-l="Fails">Any</td></tr>
+<tr><td>Drift from training data (PSI score)</td><td data-l="Warns">0.10 or more</td><td data-l="Fails">0.25 or more</td></tr>
+<tr><td>Average miss, with at least 100 real counts</td><td data-l="Warns">Never</td><td data-l="Fails">No better than assuming no change</td></tr>
+</tbody></table>
+<p style="margin-top:14px">With fewer than 100 forecasts the result is “insufficient data”. A failed check fails the Airflow task but never replaces the live model.</p>
+</section>
+
+<section>
+<div class="two">
+<div><h2>The model barely beats “nothing changes”</h2>
+<p>Average miss on held-out test data, in bikes, from the saved training run of model version 2. The data is synthetic: 30 days for 8 invented stations. A new model goes live only if it beats the no-change guess on validation data; this one did, 0.611 to 0.620.</p>
+<p style="margin-top:12px">On 22 December, a tuning search got the test miss to 0.591 at best, by predicting the change in bikes instead of the count. The current settings scored 0.597 in the same experiment. That gap may be chance, so they were kept.</p></div>
+<div class="bars"><div><span>Model</span><span>0.601</span></div><i class="m" style="width:98.7%"></i><div><span>Assume no change</span><span>0.609</span></div><i style="width:100%"></i></div>
+</div>
+</section>
+
+<section class="road">
+<h2>Three gaps between this and live forecasts</h2>
+<p class="lead"><span>These follow from the code as it stands, with its default settings.</span></p>
+<ol>
+<li><h3>The API sees old station data</h3><p>Only the training flow copies features into Redis. New live batches reach Delta Lake but not the API, so its picture ages until the next training run.</p><code>training.py, bike_model_training.py</code></li>
+<li><h3>Practice stations have no real counts</h3><p>The default training data uses made-up station IDs. The live feed never reports on those stations, so their forecasts can’t be graded.</p><code>training.py, monitoring.py</code></li>
+<li><h3>Real history rarely yields a training label</h3><p>A row gets a label only if the station’s next report is exactly 15 minutes later, to the second. Real reports are unlikely to keep that rhythm.</p><code>int_station_feature_history.sql</code></li>
+</ol>
+</section>
+
+<script>
+{
+const $=i=>document.getElementById(i);
+/*rules: a port of profile_records, execute_plan and reference_plan in operations.py*/
+const STALE=900,GRACE=900,REPAIRS=2;
+// n: num_bikes_available, a: bikes_available, age: seconds between report and feed update
+const SETS=[
+ {name:'Saved run',note:'Records from a real run of this pipeline',r:[
+  {s:'Demo Station',n:12,c:30,age:10,ok:1},{s:'Alias Station',a:7,c:20,age:1200,ok:1},{s:'Inactive Station',n:0,c:20,age:10,ok:0}]},
+ {name:'Clean batch',note:'Simulated records',r:[
+  {s:'Harbor St',n:9,c:24,age:40,ok:1},{s:'Mill Ave',n:17,c:31,age:310,ok:1},{s:'Park Gate',n:3,c:19,age:75,ok:1},{s:'Canal Sq',n:22,c:27,age:620,ok:1}]},
+ {name:'Late reports',note:'Simulated records',r:[
+  {s:'Harbor St',n:9,c:24,age:40,ok:1},{s:'Mill Ave',n:17,c:31,age:1320,ok:1},{s:'Park Gate',n:3,c:19,age:1740,ok:1},{s:'Canal Sq',n:22,c:27,age:2700,ok:1}]},
+ {name:'Messy batch',note:'Simulated records',r:[
+  {s:'Harbor St',n:9,c:24,age:40,ok:1},{s:'Harbor St',n:9,c:24,age:40,ok:1,dup:1},{s:'Mill Ave',a:17,c:31,age:200,ok:1},{s:'Park Gate',a:3,c:19,age:1500,ok:1},{s:'Canal Sq',n:22,c:27,age:2700,ok:1},{s:'Depot Rd',n:6,c:15,age:-300,ok:1},{s:'Ferry Dock',c:23,age:30,ok:1}]}];
+const aliasOnly=r=>r.n==null&&r.a!=null;
+const profile=rs=>({alias:rs.filter(aliasOnly).length,grace:rs.filter(r=>r.age>STALE&&r.age<=STALE+GRACE).length});
+const reference=p=>({alias:p.alias>0,grace:p.grace>0});
+function execute(rs,plan,p){
+ const issues=[];
+ if(plan.alias&&!p.alias)issues.push('Alias enabled but no alias-only bike counts were profiled');
+ if(plan.grace&&!p.grace)issues.push('Freshness grace enabled but no observations qualify');
+ if(issues.length)return{issues,rows:[]};
+ const seen=new Set();
+ return{issues,rows:rs.map(r=>{
+  const used=plan.alias&&aliasOnly(r);
+  if((used?r.a:r.n)==null)return{v:'drop',t:'No valid bike count'};
+  if(!r.ok)return{v:'drop',t:'Station is not operational'};
+  if(r.age>STALE+(plan.grace?GRACE:0))return{v:'drop',t:'Stale station observation'};
+  if(r.age<-60)return{v:'drop',t:'Station timestamp is in the future'};
+  const id=r.s+r.age;if(seen.has(id))return{v:'dup',t:'Duplicate, skipped'};seen.add(id);
+  return{v:'keep',alias:used,late:r.age>STALE,t:used&&r.age>STALE?'Kept: renamed and late':used?'Kept: renamed count':r.age>STALE?'Kept: late':'Kept'};
+ })};
+}
+/*end rules*/
+const S={set:0,alias:true,grace:true,stage:5,tries:1,res:null,back:false,failed:false,busy:false};
+const rs=()=>SETS[S.set].r,pr=()=>profile(rs()),done=()=>S.stage===5;
+const count=v=>S.res.rows.filter(x=>x.v===v).length,pl=(n,w)=>n+' '+w+(n===1?'':'s');
+const age=a=>a<0?Math.round(-a/60)+' min in the future':a<60?a+' s old':Math.round(a/60)+' min old';
+function message(){
+ const p=pr(),ref=reference(p);
+ if(S.failed)return['The run failed','Both repairs are used up. Nothing is saved, the batch stays pending, and Airflow tries it again.'];
+ if(S.back)return['Sent back to the planner',S.res.issues.join('. ')+'. Change the plan and run it again.'];
+ if(done()){
+  const t=[];
+  if(!S.alias&&p.alias)t.push(`You left ${pl(p.alias,'renamed count')} unrecovered.`);
+  if(!S.grace&&p.grace)t.push(`You left ${pl(p.grace,'late report')} unrecovered.`);
+  if(S.alias===ref.alias&&S.grace===ref.grace)t.push('Your plan matches the reference plan.');
+  if(S.set===0&&S.alias&&S.grace)t.push('In the saved run, gpt-6-luna chose the same in 2.9 seconds, using 339 tokens.');
+  if(!p.alias&&!p.grace)t.push('The real pipeline skips the AI call here, because neither choice could recover anything.');
+  return[`${pl(count('keep'),'record')} saved, ${count('drop')} quarantined`,t.join(' ')];
+ }
+ if(S.stage<0)return['Ready to run','Set your two choices, or run the plan as it is.'];
+ return['Running',['Scout checks the batch format.','Profiler counts what each choice could recover.','Planner makes the two choices.','Executor applies them with fixed rules.','Validator checks the result.'][S.stage]];
+}
+function draw(){
+ const p=pr(),r=S.res,st=S.stage;
+ $('sets').innerHTML=SETS.map((s,i)=>`<button id="set${i}" data-i="${i}" aria-pressed="${i===S.set}">${s.name}</button>`).join('');
+ const out=[pl(rs().length,'record'),`${p.alias} renamed, ${p.grace} late but recoverable`,`Rename ${S.alias?'on':'off'}, extra time ${S.grace?'on':'off'}`,r&&(r.issues.length?'Refused the plan':`${count('keep')} kept, ${count('drop')} out`),r&&(r.issues.length?pl(r.issues.length,'issue'):'No issues'),S.failed?'Nothing saved':'Saved to Delta Lake'];
+ $('loop').innerHTML=['Scout','Profiler','Planner','Executor','Validator',S.failed?'Failed':'Persist'].map((n,i)=>`<li class="${i<st||(i===5&&st===5&&!S.failed)?'past':i===st?'now':''} ${(S.back&&i===4)||(S.failed&&i===5)?'bad':''}"><b>${n}</b><small>${i<=st?out[i]:''}</small></li>`).join('')+`<li class="back ${S.back?'on':''}" style="padding-block:4px">${S.back?`Repair ${S.tries} of ${REPAIRS}`:'Up to 2 repairs'}</li>`;
+ $('rh').textContent=SETS[S.set].note;
+ $('recs').innerHTML=rs().map((x,i)=>{const o=st>=3&&r&&r.rows[i],v=x.n??x.a;
+  return`<li class="${o?o.v:''}"><div><b>${x.s}</b><small>${age(x.age)}${x.ok?'':', closed'}</small></div><div><span class="dock" style="--n:${v??0};--c:${x.c}"></span><small><code>${x.n!=null?'num_bikes_available: '+x.n:x.a!=null?'bikes_available: '+x.a:'no count sent'}</code></small></div><span class="out">${o?o.t:st>=3&&r?'Not processed':'Waiting'}</span></li>`}).join('');
+ const m=message(),b=document.createElement('b');b.textContent=m[0];$('msg').replaceChildren(b,m[1]);
+ for(const k of['alias','grace']){$(k).checked=S[k];$(k).disabled=S.busy}
+ $('run').disabled=$('step').disabled=$('ref').disabled=S.busy;
+ $('run').textContent=S.back?'Run again':S.stage>=0&&!done()?'Finish run':'Run batch';
+}
+const reset=()=>Object.assign(S,{stage:-1,tries:0,res:null,back:false,failed:false});
+function advance(){
+ if(done())reset();
+ if(S.back){S.back=false;S.stage=1;S.res=null}
+ S.stage++;
+ if(S.stage===2)S.tries++;
+ if(S.stage===3)S.res=execute(rs(),S,pr());
+ if(S.stage===4&&S.res.issues.length&&S.tries<=REPAIRS)S.back=true;
+ if(S.stage===5)S.failed=S.res.issues.length>0;
+ draw();
+}
+function run(){
+ const wait=matchMedia('(prefers-reduced-motion:reduce)').matches?0:420;
+ S.busy=true;
+ const tick=()=>{advance();if(done()||S.back){S.busy=false;draw()}else setTimeout(tick,wait)};
+ tick();
+}
+const planChanged=()=>{if(!S.back)reset();draw()};
+$('sets').onclick=e=>{const b=e.target.closest('button');if(!b||S.busy)return;S.set=+b.dataset.i;S.alias=S.grace=false;reset();draw();$('set'+S.set).focus()};
+$('run').onclick=run;$('step').onclick=advance;
+$('ref').onclick=()=>{Object.assign(S,reference(pr()));planChanged()};
+for(const k of['alias','grace'])$(k).onchange=e=>{S[k]=e.target.checked;planChanged()};
+
+const C={
+feed:['Citi Bike feed','A public feed in the GBFS 2.3 format. The producer reads station status every minute and refreshes names and capacities every hour.','src/agenticdatapipe/ingestion.py'],
+kafka:['Kafka','Holds events until a flow is ready for them. Station reports and prediction logs use separate topics. A batch is marked as read only after its report is saved, so a crash repeats work instead of losing it.','src/agenticdatapipe/kafka.py'],
+sensor:['Airflow sensor','Checks for unread events every 10 seconds and starts the agent when it finds some. With nothing waiting, the run is skipped.','airflow/dags/bike_station_pipeline.py'],
+agent:['LangGraph agent','The loop at the top of this page. It handles up to 5,000 records per batch, and calls OpenAI only when a choice could recover something.','src/agenticdatapipe/graph.py'],
+delta:['Delta Lake','Versioned tables on SeaweedFS, a local S3-style store. One holds station reports, one holds prediction logs. Rows merge on event ID, so replays don’t create duplicates.','src/agenticdatapipe/storage.py'],
+hist:['Station history','Synthetic by default: 30 days for 8 invented stations. A setting switches it to the reports collected in Delta Lake.','src/agenticdatapipe/training.py'],
+dbt:['dbt','Turns history into six inputs plus the answer to learn, the bike count 15 minutes later, then tests the result.','dbt/models/'],
+feast:['Feast and Redis','Feast serves the same features twice: as history for training, and through Redis as the latest value per station for the API.','feature_repo/features.py'],
+train:['Training','Fits gradient-boosted trees on the oldest 70% of the data, validates on the next 15% and tests on the newest 15%.','src/agenticdatapipe/training.py'],
+reg:['MLflow registry','Stores every model version. The “champion” label marks the live one, and moves only when a new model beats the no-change guess.','src/agenticdatapipe/training.py'],
+client:['Client app','Sends a station ID to /predict and gets back a whole number of bikes.','src/agenticdatapipe/api.py'],
+api:['FastAPI','Loads the champion when it starts, then fetches features, predicts, and rounds the result to between 0 and the station’s capacity. If logging fails, the client still gets an answer.','src/agenticdatapipe/api.py'],
+check:['Grading','Pairs each logged forecast with the real count, then checks accuracy, data quality and drift.','src/agenticdatapipe/monitoring.py']};
+const LANES=[
+['Collect','Checked every minute',[['feed','sends reports'],['kafka','queues them'],['sensor','spots a backlog'],['agent','plans and cleans'],['delta','keeps good rows']]],
+['Train','Started by hand',[['hist','supplies raw counts'],['dbt','builds features'],['feast','stores them'],['train','fits the model'],['reg','promotes if better']]],
+['Predict','On each request',[['client','asks for a station'],['api','handles the request'],['feast','gives latest values'],['reg','supplied the champion'],['kafka','logs the forecast']]],
+['Monitor','Logs every minute, grading hourly',[['kafka','queues the logs'],['delta','stores logs and counts'],['check','compares them'],['reg','gives the training score']]]];
+let pick='kafka',at='0-1';
+function lanes(){
+ $('lanes').innerHTML=LANES.map(([n,w,s],i)=>`<div class="lane"><div><h3>${n}</h3><small>${w}</small></div><ol class="stops">${s.map(([k,t],j)=>`<li><button id="s${i}-${j}" data-k="${k}" data-p="${i}-${j}" aria-pressed="${at===i+'-'+j}" class="${k===pick?'same':''}"><b>${C[k][0]}</b><small>${t}</small></button></li>`).join('')}</ol>${at[0]==i?`<div class="info" aria-live="polite"><p><b>${C[pick][0]}.</b> ${C[pick][1]}</p><code>${C[pick][2]}</code></div>`:''}</div>`).join('');
+}
+$('lanes').onclick=e=>{const b=e.target.closest('button');if(!b)return;pick=b.dataset.k;at=b.dataset.p;lanes();$('s'+at).focus()};
+
+// Python's round() sends halves to the even number
+const pyRound=x=>{const f=Math.floor(x),d=x-f;return Math.abs(d-.5)<1e-9?f+(f%2?1:0):Math.round(x)};
+function forecast(){
+ const raw=+$('raw').value,act=+$('act').value,t=+$('at').value,now=11,cap=22;
+ const m=Math.max(0,Math.min(cap,pyRound(raw)))+0,hit=Math.abs(t-15)<=2,em=Math.abs(m-act),eb=Math.abs(now-act);
+ $('rawo').textContent=raw.toFixed(1)+' → '+m;$('acto').textContent=pl(act,'bike');$('ato').textContent=t+' min';
+ $('say').textContent=!hit?'No real count within two minutes of the target, so this forecast can’t be graded.':`The model misses by ${pl(em,'bike')}. Assuming no change misses by ${eb}${em<eb?', so the model wins.':em>eb?', so the model loses.':': a tie.'}`;
+ const W=$('fc').clientWidth||600,H=330,L=34,R=W<480?92:120,x=v=>L+v/20*(W-L-R),y=v=>H-46-v/cap*(H-90);
+ let lm=y(m)+5,lb=y(now)+5;if(Math.abs(lm-lb)<18){if(m<=now)lm=lb+18;else lm=lb-18}
+ const ax=v=>`<text x="${x(v)}" y="${H-10}" text-anchor="middle" fill="var(--dim)">${v===0?'Now':v+' min'}</text>`;
+ $('fc').innerHTML=`<rect x="${x(13)}" y="34" width="${x(17)-x(13)}" height="${H-80}" fill="var(--blue)" opacity=".16"/>
+ ${[0,11,22].map(v=>`<line x1="${L}" x2="${x(20)}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L-13}" y="${y(v)+5}" text-anchor="end" fill="var(--dim)">${v}</text>`).join('')}
+ ${ax(0)+ax(15)}<line x1="${x(15)}" x2="${x(15)}" y1="34" y2="${y(0)}" stroke="var(--blue)" stroke-width="2"/>
+ <path d="M${x(0)} ${y(now)}H${x(15)}" stroke="var(--dim)" stroke-width="3" stroke-dasharray="6 6" fill="none"/>
+ <path d="M${x(0)} ${y(now)}L${x(15)} ${y(m)}" stroke="var(--blue)" stroke-width="5" fill="none"/>
+ <circle cx="${x(0)}" cy="${y(now)}" r="8" fill="var(--ink)"/><circle cx="${x(15)}" cy="${y(m)}" r="8" fill="var(--blue)"/>
+ <line x1="${x(t)}" x2="${x(t)}" y1="26" y2="${y(act)}" stroke="var(--hot)" stroke-width="2"/><circle cx="${x(t)}" cy="${y(act)}" r="9" fill="${hit?'var(--hot)':'var(--soft)'}" stroke="var(--hot)" stroke-width="3"/>
+ <text x="${x(t)}" y="18" text-anchor="middle" fill="var(--ink)">Real count ${act}</text>
+ <text x="${x(20)+8}" y="${lm}" fill="var(--blue)">Model ${m}</text><text x="${x(20)+8}" y="${lb}" fill="var(--dim)">No change</text>`;
+}
+for(const i of['raw','act','at'])$(i).oninput=forecast;
+function start(d){
+ if(d&&SETS[d.set]){Object.assign(S,{set:d.set,alias:!!d.alias,grace:!!d.grace});for(const i of['raw','act','at'])if(d[i]!=null)$(i).value=d[i];reset()}
+ else S.res=execute(rs(),S,pr());
+ draw();lanes();forecast();const ro=new ResizeObserver(forecast);ro.observe($('fc'));
+}
+const hot=window.claude?.hot;
+hot?.snapshot?.(()=>({set:S.set,alias:S.alias,grace:S.grace,raw:$('raw').value,act:$('act').value,at:$('at').value}));
+hot?.ready?hot.ready(start):start(hot?.data);
+}
+</script>
+</body>
+</html>
